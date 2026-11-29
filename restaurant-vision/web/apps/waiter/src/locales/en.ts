@@ -89,6 +89,32 @@ export const waiterEn = {
     displaySection: 'Display',
     privacy: 'Anonymous by design: pressing “On it” never records who you are.',
   },
+  privacy: {
+    title: 'What this app measures, and what it never does',
+    short: 'Privacy',
+    intro:
+      'The restaurant’s cameras are used to help the floor team, not to watch you. Please read this once.',
+    measuresTitle: 'What it measures',
+    measures: {
+      tables: 'Whether each table is free, seated or needs clearing.',
+      firstVisit: 'How long a seated table has waited for a first visit, per table.',
+      queue: 'How many guests are waiting at the entrance, and for how long.',
+      onIt: '“On it” tells your colleagues a table is taken. It does not record who pressed it.',
+    },
+    neverTitle: 'What it never does',
+    never: {
+      faces: 'No face recognition, and nobody is identified.',
+      recording:
+        'No video or sound is recorded. Images stay inside the restaurant, in memory only; restrooms and the staff room are blacked out.',
+      perPerson: 'No figure is kept for any one person: no per-waiter reports and no rankings.',
+      evaluation: 'The data is not used to evaluate or discipline staff.',
+    },
+    feedback:
+      'A wrong alert is the system’s mistake, not yours. Tell the manager so it can be fixed.',
+    gotIt: 'Got it',
+    open: 'What this app measures',
+    back: 'Back to settings',
+  },
   push: {
     title: '{{target}} · {{kind}}',
     body: 'Tap to open the alerts.',

@@ -3,18 +3,14 @@
 // it on another camera, or add a cheap ceiling (fisheye) camera above it.
 import { Badge, buttonClass, Button, Card, LoadingBlock, useTranslation } from '@rv/shared';
 import { useQuery } from '@tanstack/react-query';
-import { Camera, CircleCheck, Lightbulb, PenLine, TriangleAlert } from 'lucide-react';
+import { Camera, CircleCheck, Lightbulb, PenLine, Printer, TriangleAlert } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useLocalApi } from '../../api/context';
 import { ServerErrors } from '../../components/ServerErrors';
+import { gapReason, type GapReason } from '../../lib/coverage';
 import { setPrimary } from '../../lib/zones';
 import type { StepProps } from './SetupLayout';
 import { COVERAGE_KEY, useSetup } from './setupState';
-
-export type GapReason =
-  | { kind: 'notPrimary'; zoneId: string; cameraId: string }
-  | { kind: 'cameraOff'; cameraId: string }
-  | { kind: 'notDrawn' };
 
 export function CoverageStep(_: StepProps) {
   const { t } = useTranslation();
@@ -27,16 +23,7 @@ export function CoverageStep(_: StepProps) {
   });
 
   const cameraName = (id: string) => config.cameras.find((c) => c.camera_id === id)?.name ?? id;
-  const enabled = new Set(config.cameras.filter((c) => c.enabled).map((c) => c.camera_id));
-
-  const reasonFor = (tableId: string): GapReason => {
-    const zones = config.zones.filter((z) => z.kind === 'table' && z.table_id === tableId);
-    const primary = zones.find((z) => z.primary);
-    if (primary && !enabled.has(primary.camera_id)) return { kind: 'cameraOff', cameraId: primary.camera_id };
-    const candidate = zones.find((z) => enabled.has(z.camera_id));
-    if (candidate) return { kind: 'notPrimary', zoneId: candidate.zone_id, cameraId: candidate.camera_id };
-    return { kind: 'notDrawn' };
-  };
+  const reasonFor = (tableId: string): GapReason => gapReason(config, tableId);
 
   const fixPrimary = async (zoneId: string) => {
     const next = { ...config, zones: setPrimary(config.zones, zoneId, true) };
@@ -75,6 +62,14 @@ export function CoverageStep(_: StepProps) {
             : t('coverage.summary', { covered: covered.length, total: tables.length })}
         </p>
       </div>
+
+      <p className="flex flex-wrap items-center gap-2 text-sm text-muted">
+        <Link to="/install-report" className={buttonClass('secondary', 'sm')}>
+          <Printer aria-hidden="true" className="h-4 w-4" />
+          {t('installReport.open')}
+        </Link>
+        {t('installReport.openHint')}
+      </p>
 
       {uncovered.length > 0 && (
         <>

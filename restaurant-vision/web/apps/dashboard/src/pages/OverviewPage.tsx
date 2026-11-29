@@ -22,6 +22,8 @@ import {
 import { Bell, Cpu, Plus, Store, Users } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { MorningSummary } from '../components/MorningSummary';
+import { OnboardingChecklist } from '../components/OnboardingChecklist';
 import { RangePicker } from '../components/RangePicker';
 import { useRange, type RangeKey } from '../lib/range';
 import { TIMEZONES } from '../lib/timezones';
@@ -273,6 +275,7 @@ export function OverviewPage() {
           )
         }
       />
+      {!sites.isLoading && <OnboardingChecklist sites={sites.data ?? []} />}
       {adding && orgId && <NewSiteForm orgId={orgId} onDone={() => setAdding(false)} />}
       {sites.isLoading ? (
         <LoadingBlock />
@@ -282,10 +285,19 @@ export function OverviewPage() {
             icon={<Store className="h-10 w-10" />}
             title={t('overview.noSites')}
             description={t('overview.noSitesBody')}
+            action={
+              !adding && (
+                <Button onClick={() => setAdding(true)}>
+                  <Plus aria-hidden="true" className="h-4 w-4" />
+                  {t('overview.addFirstSite')}
+                </Button>
+              )
+            }
           />
         </Card>
       ) : (
         <>
+          <MorningSummary sites={sites.data} />
           <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {sites.data.map((s) => (
               <SiteCard key={s.site_id} site={s} />

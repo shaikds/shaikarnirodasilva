@@ -13,7 +13,7 @@ import {
 } from '@rv/shared';
 import { Printer } from 'lucide-react';
 import { useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { ColumnChart } from '../components/charts';
 import { byHourOfDay } from '../lib/series';
 import { useFmt } from '../lib/useFmt';
@@ -157,7 +157,12 @@ export function ReportPage() {
   const f = useFmt();
   const meta = useSiteMeta(siteId);
   const today = todayIn(meta.timezone);
-  const [date, setDate] = useState(today);
+  const [params] = useSearchParams();
+  // `?date=YYYY-MM-DD` opens a given day (the overview's "yesterday" card links here).
+  const [date, setDate] = useState(() => {
+    const asked = params.get('date');
+    return asked && /^\d{4}-\d{2}-\d{2}$/.test(asked) && asked <= today ? asked : today;
+  });
   const report = useShiftReport(siteId, date);
   const validDate = /^\d{4}-\d{2}-\d{2}$/.test(date);
 

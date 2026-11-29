@@ -1,12 +1,14 @@
-import { Card, PageHeader, useTranslation } from '@rv/shared';
+import { Card, PageHeader, useMe, useTranslation } from '@rv/shared';
 import { Download, ShieldCheck } from 'lucide-react';
 import { COMPLIANCE_DOCS, COMPLIANCE_LANGS, compliancePdf } from '../lib/compliance';
+import { markNoticeDownloaded } from '../lib/onboarding';
 
 const PRINCIPLES = ['noFaces', 'noVideo', 'noStaff', 'rotation'] as const;
 
 export function CompliancePage() {
   const { t } = useTranslation();
   const base = import.meta.env.BASE_URL;
+  const orgId = useMe().data?.org.org_id;
   return (
     <>
       <PageHeader title={t('compliance.title')} subtitle={t('compliance.intro')} />
@@ -33,6 +35,7 @@ export function CompliancePage() {
                       href={`${base}${compliancePdf(doc, lang)}`}
                       hrefLang={lang}
                       download
+                      onClick={() => markNoticeDownloaded(orgId, doc)}
                       className="inline-flex min-h-tap items-center gap-1 rounded-lg px-2 text-sm font-medium text-primary hover:bg-surface-2"
                       aria-label={`${t('compliance.download')}: ${t(`compliance.docs.${doc}`)} (${t(`compliance.lang.${lang}`)})`}
                     >

@@ -79,6 +79,7 @@ export const dashboardEn = {
       lostRevenue: 'Lost revenue',
     },
     addSite: 'Add branch',
+    addFirstSite: 'Add your first branch',
     noSites: 'No branches yet',
     noSitesBody: 'Add your first branch, then pair the edge device on site.',
     newSite: {
@@ -89,6 +90,61 @@ export const dashboardEn = {
       avgCheck: 'Average check per guest',
       create: 'Create branch',
     },
+  },
+  onboarding: {
+    title: 'Get started',
+    subtitle: 'A few steps before the first service with Restaurant Vision.',
+    progress: '{{done}} of {{total}} steps done',
+    hide: 'Hide checklist',
+    markDone: 'Mark as done',
+    doneSr: 'Done',
+    todoSr: 'To do',
+    branches: '{{done}} of {{total}} branches',
+    nextBranch: 'Next: {{name}}.',
+    steps: {
+      branch: {
+        title: 'Add your first branch',
+        body: 'Name, time zone and currency of the restaurant.',
+      },
+      avgCheck: {
+        title: 'Set the average check per guest',
+        body: 'Used to estimate the revenue lost to walk-aways and won by faster turns.',
+        action: 'Set average check',
+      },
+      pair: {
+        title: 'Pair the edge device',
+        body: 'Create a pairing code and type it into the edge device on site.',
+        action: 'Get a pairing code',
+      },
+      setup: {
+        title: 'Run the setup wizard',
+        body: 'On the restaurant network, open the edge device setup wizard and draw the tables, the entrance and the staff area.',
+        action: 'Open the setup wizard',
+      },
+      staff: {
+        title: 'Invite your team',
+        body: 'Managers see the live floor and reports; waiters get table alerts on their phones.',
+        action: 'Invite people',
+      },
+      notices: {
+        title: 'Put up the signage and give the staff notice',
+        body: 'Download the guest sign and the staff notice from the compliance pack before alerts go live.',
+        action: 'Open the compliance pack',
+      },
+    },
+  },
+  morning: {
+    title: 'Yesterday at a glance',
+    subtitle: 'Each branch on its own calendar day. Branch figures only; nothing per employee.',
+    guests: 'Guests served',
+    turnover: 'Turnover / table',
+    walkaways: 'Walk-aways',
+    response: 'Time to first visit (median)',
+    lostRevenue: 'Lost to walk-aways',
+    extraRevenue: 'Won by faster turns',
+    noData: 'No seatings were counted yesterday.',
+    openReport: 'Shift report',
+    openReportFor: 'Shift report of {{name}} for yesterday',
   },
   range: {
     label: 'Period',
@@ -107,8 +163,13 @@ export const dashboardEn = {
     unplaced:
       '{{count}} tables are not on the floor plan yet; they are shown at the bottom. Arrange them in Settings.',
     noTables: 'No tables yet',
-    noTablesBody:
-      'Tables are set up with the edge device setup wizard and appear here once it is paired.',
+    noTablesOwner:
+      'Next step: pair the edge device in this branch. Then draw the tables in its setup wizard on the restaurant network.',
+    noTablesManager:
+      'The edge device in this branch is not paired yet. Ask the owner or the installer to pair it and run the setup wizard.',
+    noTablesPaired:
+      'The edge device is paired. Next step: open its setup wizard on the restaurant network and draw the tables.',
+    pairDevice: 'Pair the edge device',
     tableAria: '{{name}}: {{state}}. {{guests}}. {{since}}',
     tableAlerts_one: '{{count}} open alert',
     tableAlerts_other: '{{count}} open alerts',

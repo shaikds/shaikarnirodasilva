@@ -28,12 +28,15 @@ interface WaiterSettings {
   vibrate: boolean;
   /** Id returned by `POST /push/subscriptions`, to unsubscribe later. */
   pushSubscriptionId: string | null;
+  /** The "what this app measures" explainer was read on this phone (shown once, first use). */
+  privacySeen: boolean;
   /** A valid URL sets the override; null or an invalid URL goes back to automatic. */
   setEdgeUrl: (url: string | null) => void;
   setAutoEdgeUrl: (siteId: string, url: string) => void;
   setSound: (on: boolean) => void;
   setVibrate: (on: boolean) => void;
   setPushSubscriptionId: (id: string | null) => void;
+  setPrivacySeen: (seen: boolean) => void;
 }
 
 interface PersistedV1 {
@@ -48,6 +51,7 @@ export const useWaiterSettings = create<WaiterSettings>()(
       sound: true,
       vibrate: true,
       pushSubscriptionId: null,
+      privacySeen: false,
       setEdgeUrl: (url) => set({ edgeUrl: url && isValidEdgeUrl(url) ? url.trim() : null }),
       setAutoEdgeUrl: (siteId, url) =>
         set((s) =>
@@ -58,6 +62,7 @@ export const useWaiterSettings = create<WaiterSettings>()(
       setSound: (sound) => set({ sound }),
       setVibrate: (vibrate) => set({ vibrate }),
       setPushSubscriptionId: (pushSubscriptionId) => set({ pushSubscriptionId }),
+      setPrivacySeen: (privacySeen) => set({ privacySeen }),
     }),
     {
       name: WAITER_SETTINGS_KEY,
@@ -79,6 +84,7 @@ export const useWaiterSettings = create<WaiterSettings>()(
         sound: s.sound,
         vibrate: s.vibrate,
         pushSubscriptionId: s.pushSubscriptionId,
+        privacySeen: s.privacySeen,
       }),
     },
   ),

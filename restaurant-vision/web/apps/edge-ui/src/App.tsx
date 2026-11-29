@@ -5,6 +5,7 @@ import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { LocalApiProvider } from './api/LocalApiProvider';
 import { EdgeLayout } from './components/EdgeLayout';
 import { HomePage } from './pages/HomePage';
+import { InstallReportPage } from './pages/InstallReportPage';
 import { LiveViewPage } from './pages/LiveViewPage';
 import { LocalAlertsPage } from './pages/LocalAlertsPage';
 import { NotFoundPage } from './pages/NotFoundPage';
@@ -16,6 +17,15 @@ export function AppRoutes() {
     <Routes>
       {/* Offline waiter mode: its own minimal, mobile-first chrome. */}
       <Route path="local-alerts" element={<LocalAlertsPage />} />
+      {/* Printable installation report: no app chrome, so the printout is only the report. */}
+      <Route
+        path="install-report"
+        element={
+          <SetupProvider>
+            <InstallReportPage />
+          </SetupProvider>
+        }
+      />
       <Route element={<EdgeLayout />}>
         <Route index element={<HomePage />} />
         <Route path="live" element={<LiveViewPage />} />

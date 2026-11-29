@@ -66,3 +66,16 @@ Four additive capabilities (contracts 1.3, details in architecture 12):
 | Staffing | `GET /sites/{id}/metrics/staffing?weeks=4`: p75 of hourly mean guests per local hour, weekday vs weekend, `ceil(p75 / guests_per_waiter)` with a minimum of 1 in open hours. **`guests_per_waiter = 20` is a guess to calibrate** with each restaurant; weekend defaults to Fri+Sat in Israel, Sat+Sun elsewhere. Shown as an estimate. UI wording avoids anything that reads like a per-employee metric. |
 | Live view | LAN-only MJPEG from the edge (~2 fps), same privacy pipeline as the setup snapshot (people blurred, masks black, in-memory only) plus table colours. PIN protected; the PIN may be a query parameter because `<img>` cannot send headers (never logged; cross-site pages cannot read the stream). |
 | Compatibility | Existing APIs and behaviour unchanged. Tests that pinned the schema version (1.2) and the exact `modules` dict were updated for 1.3; the edge analytics DSL turns `table_freed_alerts` off by default so the pre-1.3 exact event sequences still hold, and a separate test proves the module only adds events. |
+
+## Product round: personas and user stories
+
+Personas in `docs/product/personas.md`, 49 user stories with a status checked against the code in `docs/product/user-stories.md` (before: 30 Exists, 8 Partial, 11 Gap; now: 37, 5, 7).
+
+| Topic | Decision |
+|---|---|
+| Stories implemented | OWN-01 onboarding checklist, OWN-02 + CHEF-01 "yesterday at a glance", CHEF-04 + MGR-08 guiding empty states, WTR-01 waiter privacy explainer, INST-04 printable installation report |
+| Why these | All Must (MGR-08 Should, but the same component as CHEF-04), web-only, and on the research's critical path: the ROI has to show inside the product (only 5% of operators see measurable value from AI), staff trust is the main adoption and legal risk (Amendment 13, NSW/ACT), installers are the Israeli channel, and the week-0 coverage check needs a record to hand over |
+| Backend | None. The checklist composes `GET /sites`, `/sites/{id}`, `/sites/{id}/devices`, `/sites/{id}/config` and `/orgs/{id}/users`; the morning card uses one `reports/shift` call per branch, for yesterday in that branch's time zone |
+| Per-browser state | Only what has no server source: the compliance "notices given" step and "hide checklist" (per org, localStorage), and "privacy explainer seen" (per phone, waiter settings). Losing it only shows the checklist or the explainer again |
+| Installation report | Edge-ui route `/install-report`, outside the app chrome so the printout is only the report; PIN required; no images, camera addresses or credentials. The assessment reuses the pilot checklist rule (go at 70% of tables covered and the entrance visible) |
+| Deferred | Owner offline notifications, weekly digest, "wrong alert" feedback, regional role, partner accounts (need backend); before/after pilot view and CSV export (next round); plain wording for the existing comparison and report labels |

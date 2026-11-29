@@ -222,7 +222,12 @@ export function SettingsPage() {
           <LogOut aria-hidden="true" className="h-5 w-5 rtl:-scale-x-100" />
           {t('common:actions.signOut')}
         </Button>
-        <p className="text-center text-xs text-muted">{t('settings.privacy')}</p>
+        <p className="text-center text-xs text-muted">
+          {t('settings.privacy')}{' '}
+          <Link to="/privacy" className="font-medium text-primary underline">
+            {t('privacy.open')}
+          </Link>
+        </p>
       </div>
     </Shell>
   );

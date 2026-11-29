@@ -4,6 +4,7 @@ import {
   EmptyState,
   LoadingBlock,
   PageHeader,
+  buttonClass,
   cn,
   isDeviceOnline,
   safeGetItem,
@@ -15,10 +16,11 @@ import {
 } from '@rv/shared';
 import { LayoutGrid, List, TriangleAlert } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { FloorLegend, FloorList, FloorPlan } from '../components/FloorPlan';
 import { layoutTables } from '../lib/floorLayout';
 import { AlertsPanel, DevicesPanel, OccupancyPanel, QueuePanel } from '../components/LivePanels';
+import { canOpen, useAccess } from '../lib/access';
 import { useSiteMeta } from '../lib/useSiteMeta';
 
 type View = 'plan' | 'list';
@@ -52,6 +54,36 @@ function ViewToggle({ value, onChange }: { value: View; onChange: (v: View) => v
         </button>
       ))}
     </div>
+  );
+}
+
+/** No tables yet: say what the next step is, for this role (user story MGR-08). */
+function NoTablesState({ siteId, paired }: { siteId: string | undefined; paired: boolean }) {
+  const { t } = useTranslation();
+  const { access } = useAccess();
+  const isOwner = access.role === 'owner';
+  const canPair = isOwner && siteId && canOpen(access, 'settings', siteId);
+  return (
+    <EmptyState
+      title={t('live.noTables')}
+      description={
+        paired
+          ? t('live.noTablesPaired')
+          : isOwner
+            ? t('live.noTablesOwner')
+            : t('live.noTablesManager')
+      }
+      action={
+        !paired && canPair ? (
+          <Link
+            to={`/sites/${siteId}/settings?tab=devices`}
+            className={buttonClass('primary', 'sm')}
+          >
+            {t('live.pairDevice')}
+          </Link>
+        ) : null
+      }
+    />
   );
 }
 
@@ -113,7 +145,7 @@ export function SiteLivePage() {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <Card title={t('live.floorPlan')} className="min-w-0">
           {data.tables.length === 0 ? (
-            <EmptyState title={t('live.noTables')} description={t('live.noTablesBody')} />
+            <NoTablesState siteId={siteId} paired={data.devices.length > 0} />
           ) : view === 'plan' ? (
             <>
               <FloorPlan tables={data.tables} layout={plan} now={now} siteName={meta.name} />
