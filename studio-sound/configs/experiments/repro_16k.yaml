@@ -1,0 +1,18 @@
+# Task 5: DSME-protocol reproduction on Medley-solos-DB at 16 kHz,
+# small band-split cleaner trained from scratch. Filled in during task 5.
+defaults: [../base.yaml]
+
+name: repro_16k
+
+audio:
+  sample_rate: 16000
+  segment_seconds: 2.972   # Medley-solos-DB clip length (65536 samples at 22.05 kHz)
+
+stft:
+  n_fft: 512
+  hop_length: 160
+  win_length: 512
+
+model:
+  name: bs_roformer_small_direct
+  pretrained: null

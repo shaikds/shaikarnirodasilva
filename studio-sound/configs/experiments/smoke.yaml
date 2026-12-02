@@ -1,0 +1,17 @@
+# CPU smoke test: a few steps on tiny inputs, proves the code runs.
+defaults: [../base.yaml]
+
+name: smoke
+deterministic: true
+device: cpu
+
+audio:
+  segment_seconds: 2.0
+
+train:
+  batch_size: 2
+  steps: 5
+  precision: fp32
+  grad_checkpointing: false
+  num_workers: 0
+  log_every: 1

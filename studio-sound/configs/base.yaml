@@ -1,0 +1,48 @@
+# Shared defaults. Experiments inherit with `defaults: [../base.yaml]`
+# and override only what they change.
+
+name: base
+seed: 1234
+deterministic: false
+device: auto            # auto = CUDA if available, else CPU
+
+paths:
+  data_root: ${env:STUDIO_DATA,data}
+  manifests: data/manifests       # in the repo (CSV only, no audio)
+  outputs: outputs/${name}
+
+audio:
+  sample_rate: 44100    # model rate; app resamples to 48 kHz on output
+  channels: 1
+  segment_seconds: 10.0
+
+stft:
+  n_fft: 2048
+  hop_length: 441       # 10 ms at 44.1 kHz
+  win_length: 2048
+
+# Damage simulator (task 3). Stages run in physical recording order;
+# each can be switched off for ablations.
+sim:
+  source:  {enabled: true, gain_db: [-12.0, 0.0], min_activity: 0.5}
+  room:    {enabled: true, prob: 0.8}
+  noise:   {enabled: true, prob: 0.9, snr_db: [-5.0, 30.0]}
+  mic:     {enabled: true, prob: 0.8}
+  phone:   {enabled: true, prob: 0.8}
+
+model:
+  name: bs_roformer_direct
+  pretrained: null
+
+train:
+  batch_size: 4
+  steps: 100000
+  lr: 3.0e-4
+  precision: bf16
+  grad_checkpointing: true
+  num_workers: 4
+  log_every: 50
+
+eval:
+  note_check:
+    threshold: null     # calibrated in task 4
