@@ -21,14 +21,54 @@ stft:
   hop_length: 441       # 10 ms at 44.1 kHz
   win_length: 2048
 
-# Damage simulator (task 3). Stages run in physical recording order;
-# each can be switched off for ablations.
+# Damage simulator (task 3). Stages run in physical recording order; each can
+# be switched off for ablations (enabled: false). prob = chance per example.
 sim:
-  source:  {enabled: true, gain_db: [-12.0, 0.0], min_activity: 0.5}
-  room:    {enabled: true, prob: 0.8}
-  noise:   {enabled: true, prob: 0.9, snr_db: [-5.0, 30.0]}
-  mic:     {enabled: true, prob: 0.8}
-  phone:   {enabled: true, prob: 0.8}
+  preroll_seconds: 1.0          # extra source audio before the excerpt, so reverb tails exist at t=0
+  pools:                        # manifests in data/manifests/ (built on the cluster)
+    source: {datasets: [rawstems]}
+    noise: {datasets: [dns5_noise, wham_noise, demand, fsd50k]}
+    rir: {datasets: [mit_ir, dns5_rir, pra_rir], simulated_fraction: 0.0}   # >0: also simulate rooms on the fly
+    mic_ir: {datasets: [micirp]}
+  source:
+    enabled: true
+    level_dbfs: [-35.0, -15.0]  # active-frame RMS
+    min_activity: 0.5           # fraction of 50 ms frames with signal
+    max_tries: 20
+  room:
+    enabled: true
+    prob: 0.85
+    max_rir_seconds: 2.0
+  noise:
+    enabled: true
+    prob: 0.9
+    snr_db: [-5.0, 30.0]
+    second_noise_prob: 0.2
+  mic:
+    enabled: true
+    prob: 0.8
+    ir_prob: 0.7
+    low_shelf_db: [-12.0, 6.0]
+    low_shelf_hz: [80.0, 300.0]
+    high_shelf_db: [-12.0, 6.0]
+    high_shelf_hz: [2000.0, 8000.0]
+    highpass_prob: 0.6
+    highpass_hz: [40.0, 300.0]
+    lowpass_prob: 0.4
+    lowpass_hz: [4000.0, 20000.0]
+  phone:
+    enabled: true
+    prob: 0.85
+    agc: {prob: 0.6, target_dbfs: [-24.0, -14.0], max_boost_db: [6.0, 24.0], attack_s: [0.01, 0.1], release_s: [0.2, 1.5]}
+    compressor: {prob: 0.5, threshold_db: [-30.0, -10.0], ratio: [2.0, 8.0], attack_s: [0.001, 0.01], release_s: [0.05, 0.3]}
+    clipping: {prob: 0.3, drive_db: [0.0, 12.0], soft_prob: 0.5}
+    noise_suppression: {prob: 0.4, over_subtraction: [1.0, 4.0], floor: [0.01, 0.1]}
+    resample: {prob: 0.4, rates: [8000, 16000, 22050, 24000, 32000]}
+    codec: {prob: 0.6, aac_kbps: [32, 48, 64, 96, 128], opus_kbps: [16, 24, 32, 64], opus_prob: 0.4}
+  output:
+    target_level: canonical     # canonical: target at target_dbfs; tracked: same global gains as the input
+    target_dbfs: -20.0
+    degraded_peak_dbfs: [-6.0, -1.0]
 
 model:
   name: bs_roformer_direct

@@ -1,0 +1,8 @@
+# Task 3: 50 random (degraded, target) pairs at 44.1 kHz for the listening check.
+# Ingredients from the validation split of the manifests.
+defaults: [../base.yaml]
+
+name: sim_review
+seed: 2026
+audio:
+  segment_seconds: 10.0
