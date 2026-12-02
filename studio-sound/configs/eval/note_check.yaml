@@ -1,0 +1,21 @@
+# PROVISIONAL: calibrated on synthetic tones in the cloud session. Recalibrate on real
+# stems on the cluster:  python -m studio_sound.eval.calibrate --n 300
+# Note-change checker thresholds. Written by `python -m studio_sound.eval.calibrate`.
+thresholds:
+  chroma_drift: 0.131
+  onset_drift: 0.3794
+  abs_lag_ms: 20.0
+calibration:
+  date: '2026-12-02'
+  source: synthetic
+  n_pairs: 200
+  margin_over_p99: 1.25
+  faithful_false_flag_rate: 0.005
+  detection_rate:
+    pitch: 0.98
+    move: 1.0
+    delete: 0.74
+    shift: 1.0
+  faithful_p99:
+    chroma_drift: 0.1048
+    onset_drift: 0.3035

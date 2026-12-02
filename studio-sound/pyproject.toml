@@ -23,6 +23,7 @@ download = ["huggingface_hub>=0.24"]
 
 [project.scripts]
 studio-config = "studio_sound.config:main"
+studio-eval = "studio_sound.eval.run:main"
 
 [tool.setuptools.packages.find]
 include = ["studio_sound*"]
