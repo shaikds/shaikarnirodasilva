@@ -37,7 +37,7 @@ Rules that follow from this:
 
 - The repo lives on GitHub. **Commit and push at the end of every task**, so the cluster can pull it.
 - Every script runs unchanged in both places: command-line arguments, no hard-coded paths, data root from the `STUDIO_DATA` environment variable, device auto-detected (CUDA, else CPU).
-- In cloud sessions keep data small (under ~10 GB total): subsets and samples only. Full datasets are downloaded **on the cluster**, never in a cloud session.
+- **No dataset downloads in cloud sessions, not even samples** (owner's decision, 2026-12-02). All dataset and checkpoint downloads run on the cluster. In the cloud, test download and manifest code against small local fake files only. The download CLI refuses real downloads when it detects a cloud session.
 - In cloud sessions, training means a **smoke test only** (a few steps on CPU, proving the code runs). Real training happens on the cluster.
 - If a download is blocked in the cloud session, the site isn't in the environment's allowed domains: write it in `docs/questions.md` and continue with what you have.
 
@@ -109,7 +109,7 @@ Work in this order. Each task has a "done when" check; report results for each.
    - Download scripts and manifests for Medley-solos-DB, RawStems, the noise/RIR/mic-IR sets.
    - Write `docs/LICENSES.md`: one row per dataset and checkpoint with license and link.
    - Done when: manifests exist with durations and splits; `docs/LICENSES.md` is complete.
-   - **Where:** write and test the download scripts in the cloud session on small subsets (a few hundred files per dataset). Full downloads run on the cluster.
+   - **Where:** write the download scripts in the cloud session and test them on local fake files. All downloads (samples and full) run on the cluster.
    - **Ask before any single download over 50 GB.**
 3. **Damage simulator**
    - Implement stages 1–5 above as composable, switchable modules with config ranges.

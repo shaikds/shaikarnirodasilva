@@ -1,0 +1,246 @@
+"""Build ``data/manifests/<name>.csv`` from a downloaded dataset. Runs on the cluster.
+
+    python -m studio_sound.data.manifest medley_solos demand fsd50k mit_ir
+    python -m studio_sound.data.manifest fsd50k --report-labels
+
+Columns: path (relative to the data root), dataset, role, split, duration,
+sample_rate, channels, license, group, label. Rows dropped by a filter go to
+``<name>.excluded.csv`` with the reason, for review.
+
+Splits: the dataset's official split where it has one; otherwise a stable hash of
+the row's *group* (song, environment, uploader, room), so related clips never end
+up on both sides of a split.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import json
+import re
+import sys
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Iterable, Iterator
+
+import soundfile as sf
+
+from studio_sound.data import registry
+from studio_sound.data.labels import has_music, looks_musical
+from studio_sound.data.registry import Dataset
+from studio_sound.utils import data_root
+
+AUDIO_EXT = {".wav", ".flac", ".mp3", ".ogg", ".aif", ".aiff"}
+COLUMNS = ["path", "dataset", "role", "split", "duration", "sample_rate", "channels", "license", "group", "label"]
+DEFAULT_RATIOS = {"clean": (0.9, 0.05, 0.05), "noise": (0.9, 0.05, 0.05), "rir": (0.8, 0.1, 0.1),
+                  "mic_ir": (0.8, 0.1, 0.1), "test": (0.0, 0.0, 1.0)}
+
+
+@dataclass
+class Record:
+    path: Path
+    group: str
+    label: str = ""
+    split: str | None = None
+    license: str | None = None
+    excluded: str = ""  # reason; empty = keep
+
+
+def hash_split(key: str, ratios: tuple[float, float, float] = (0.9, 0.05, 0.05)) -> str:
+    """Deterministic train/val/test assignment from a string key."""
+    u = int(hashlib.sha1(key.encode()).hexdigest()[:12], 16) / 16**12
+    if u < ratios[0]:
+        return "train"
+    return "val" if u < ratios[0] + ratios[1] else "test"
+
+
+def audio_files(root: Path) -> Iterator[Path]:
+    for p in sorted(root.rglob("*")):
+        if p.suffix.lower() in AUDIO_EXT and p.is_file() and not p.name.startswith("._"):
+            yield p
+
+
+# ---------------------------------------------------------------- adapters
+
+def adapt_generic(ds: Dataset, raw: Path, group_by: str = "parent") -> Iterator[Record]:
+    for p in audio_files(raw):
+        rel = p.relative_to(raw)
+        group = str(rel.with_suffix("")) if group_by == "file" else str(rel.parent)
+        yield Record(p, group, label=str(rel.parent))
+
+
+def adapt_ir(ds: Dataset, raw: Path) -> Iterator[Record]:
+    # every IR is its own room/device: split per file so test rooms/mics are unseen
+    yield from adapt_generic(ds, raw, group_by="file")
+
+
+def adapt_medley(ds: Dataset, raw: Path, exclude=("distorted electric guitar",)) -> Iterator[Record]:
+    meta = next(raw.rglob("Medley-solos-DB_metadata.csv"), None)
+    if meta is None:
+        raise FileNotFoundError(f"Medley-solos-DB_metadata.csv not found under {raw}")
+    files = {p.name: p for p in audio_files(raw)}
+    smap = {"training": "train", "validation": "val", "test": "test"}
+    with open(meta, newline="") as f:
+        for row in csv.DictReader(f):
+            name = f"Medley-solos-DB_{row['subset']}-{row['instrument_id']}_{row['uuid4']}.wav"
+            p = files.get(name)
+            if p is None:
+                continue
+            inst = row["instrument"]
+            yield Record(p, f"song{row['song_id']}", label=inst, split=smap.get(row["subset"], row["subset"]),
+                         excluded="excluded instrument" if inst in exclude else "")
+
+
+RAWSTEMS_DROP = re.compile(
+    r"(^|[^a-z])(vocal|vocals|vox|voice|choir|backing_?vox|bv|room|rooms|amb|ambience|ambient|"
+    r"distort\w*|dist|overdrive|fuzz|crunch)($|[^a-z])")
+
+
+def adapt_rawstems(ds: Dataset, raw: Path) -> Iterator[Record]:
+    """Group by song (first folder below any data/ or audio/ wrapper).
+
+    The RawStems folder layout has not been seen yet (no download in the cloud);
+    check the first rows of the manifest on the cluster and adjust if needed.
+    """
+    for p in audio_files(raw):
+        parts = list(p.relative_to(raw).parts)
+        while len(parts) > 2 and parts[0].lower() in {"data", "audio", "stems", "rawstems"}:
+            parts = parts[1:]
+        song, label = parts[0], "/".join(parts[1:])
+        m = RAWSTEMS_DROP.search(label.lower().replace(" ", "_").replace("-", "_"))
+        yield Record(p, song, label=label, excluded=f"name matches '{m.group(2)}'" if m else "")
+
+
+def adapt_fsd50k(ds: Dataset, raw: Path) -> Iterator[Record]:
+    gt = next(raw.rglob("FSD50K.ground_truth"), None)
+    if gt is None:
+        raise FileNotFoundError(f"FSD50K.ground_truth/ not found under {raw}")
+    info: dict = {}
+    for name in ("dev_clips_info_FSD50K.json", "eval_clips_info_FSD50K.json"):
+        j = next(raw.rglob(name), None)
+        if j:
+            info.update(json.loads(j.read_text()))
+    files = {p.stem: p for p in audio_files(raw)}
+    for csv_name, default_split in (("dev.csv", None), ("eval.csv", "test")):
+        with open(gt / csv_name, newline="") as f:
+            for row in csv.DictReader(f):
+                p = files.get(row["fname"])
+                if p is None:
+                    continue
+                meta = info.get(row["fname"], {})
+                split = default_split or {"train": "train", "val": "val"}.get(row.get("split", ""), "train")
+                yield Record(p, f"uploader:{meta.get('uploader', row['fname'])}", label=row["labels"], split=split,
+                             license=meta.get("license"),
+                             excluded="musical label" if has_music(row["labels"]) else "")
+
+
+def adapt_demand(ds: Dataset, raw: Path) -> Iterator[Record]:
+    for p in audio_files(raw):
+        env = p.parent.name
+        rate = next((s for s in p.relative_to(raw).parts if s.endswith(("_16k", "_48k"))), "")
+        yield Record(p, env, label=f"{env}{'/' + rate[-3:] if rate else ''}")
+
+
+def adapt_wham(ds: Dataset, raw: Path) -> Iterator[Record]:
+    smap = {"tr": "train", "cv": "val", "tt": "test"}
+    for p in audio_files(raw):
+        split = next((smap[s] for s in p.relative_to(raw).parts if s in smap), None)
+        yield Record(p, p.stem, split=split)
+
+
+def adapt_dns_noise(ds: Dataset, raw: Path) -> Iterator[Record]:
+    for r in adapt_generic(ds, raw):
+        if looks_musical(r.path.stem) or looks_musical(r.label):
+            r.excluded = "music-like file name"
+        yield r
+
+
+ADAPTERS: dict[str, Callable[[Dataset, Path], Iterable[Record]]] = {
+    "medley_solos": adapt_medley,
+    "rawstems": adapt_rawstems,
+    "fsd50k": adapt_fsd50k,
+    "demand": adapt_demand,
+    "wham_noise": adapt_wham,
+    "dns5_noise": adapt_dns_noise,
+    "dns5_rir": adapt_ir,
+    "mit_ir": adapt_ir,
+    "micirp": adapt_ir,
+}
+
+
+# ---------------------------------------------------------------- build
+
+def build(ds: Dataset, root: Path, out_dir: Path) -> dict:
+    raw = root / ds.name / "raw"
+    if not raw.is_dir():
+        raise FileNotFoundError(f"{raw} does not exist; download {ds.name} first")
+    adapter = ADAPTERS.get(ds.name, adapt_generic)
+    ratios = DEFAULT_RATIOS.get(ds.role, (0.9, 0.05, 0.05))
+    kept, dropped, errors = [], [], []
+    for r in adapter(ds, raw):
+        row = {"path": r.path.relative_to(root).as_posix(), "dataset": ds.name, "role": ds.role,
+               "split": r.split or hash_split(f"{ds.name}:{r.group}", ratios),
+               "license": r.license or ds.license, "group": r.group, "label": r.label}
+        if r.excluded:
+            dropped.append({**row, "reason": r.excluded})
+            continue
+        try:
+            i = sf.info(str(r.path))
+        except Exception as e:  # unreadable file: report, don't crash the whole build
+            errors.append(f"{row['path']}: {e}")
+            continue
+        row.update(duration=round(i.frames / i.samplerate, 4), sample_rate=i.samplerate, channels=i.channels)
+        kept.append(row)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    _write(out_dir / f"{ds.name}.csv", kept, COLUMNS)
+    _write(out_dir / f"{ds.name}.excluded.csv", dropped, COLUMNS[:4] + ["license", "group", "label", "reason"])
+    summary = {"dataset": ds.name, "kept": len(kept), "excluded": len(dropped), "errors": len(errors),
+               "hours": round(sum(r["duration"] for r in kept) / 3600, 2),
+               "splits": dict(Counter(r["split"] for r in kept))}
+    for e in errors[:20]:
+        print(f"  unreadable: {e}", file=sys.stderr)
+    return summary
+
+
+def _write(path: Path, rows: list[dict], columns: list[str]) -> None:
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=columns, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
+
+
+def report_labels(ds: Dataset, root: Path) -> None:
+    counts: Counter = Counter()
+    for r in ADAPTERS.get(ds.name, adapt_generic)(ds, root / ds.name / "raw"):
+        for label in r.label.split(","):
+            counts[label] += 1
+    for label, n in sorted(counts.items()):
+        print(f"{'DROP' if has_music(label) else 'keep'}  {n:6d}  {label}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description="Build data/manifests/<name>.csv for downloaded datasets.")
+    p.add_argument("names", nargs="+")
+    p.add_argument("--root", type=Path, default=None, help="data root (default: $STUDIO_DATA or ./data)")
+    p.add_argument("--out", type=Path, default=Path("data/manifests"))
+    p.add_argument("--report-labels", action="store_true", help="print each label and keep/drop, then exit")
+    args = p.parse_args(argv)
+    root = args.root or data_root()
+    status = 0
+    for n in args.names:
+        ds = registry.get(n)
+        try:
+            if args.report_labels:
+                report_labels(ds, root)
+            else:
+                print(json.dumps(build(ds, root, args.out)))
+        except FileNotFoundError as e:
+            print(f"[{n}] {e}", file=sys.stderr)
+            status = 1
+    return status
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

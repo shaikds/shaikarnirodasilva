@@ -1,0 +1,95 @@
+import csv
+
+import pytest
+
+from studio_sound.data import manifest as mf
+from studio_sound.data import registry
+
+
+def _read(path):
+    with open(path, newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def test_hash_split_is_stable_and_proportional():
+    assert mf.hash_split("song1") == mf.hash_split("song1")
+    splits = [mf.hash_split(f"g{i}") for i in range(5000)]
+    assert 0.87 < splits.count("train") / 5000 < 0.93
+    assert set(splits) == {"train", "val", "test"}
+
+
+def test_medley_manifest(tmp_path, write_wav):
+    raw = tmp_path / "medley_solos/raw"
+    rows = [("training", "flute", 3, 7, "aaa"), ("test", "distorted electric guitar", 1, 8, "bbb"),
+            ("validation", "piano", 4, 9, "ccc")]
+    raw.mkdir(parents=True)
+    with open(raw / "Medley-solos-DB_metadata.csv", "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["subset", "instrument", "instrument_id", "song_id", "uuid4"])
+        for r in rows:
+            w.writerow(r)
+            write_wav(raw / "audio" / f"Medley-solos-DB_{r[0]}-{r[2]}_{r[4]}.wav", seconds=65536 / 22050, sr=22050)
+    s = mf.build(registry.get("medley_solos"), tmp_path, tmp_path / "manifests")
+    assert s["kept"] == 2 and s["excluded"] == 1
+    kept = _read(tmp_path / "manifests/medley_solos.csv")
+    assert {r["split"] for r in kept} == {"train", "val"}
+    assert all(abs(float(r["duration"]) - 2.972) < 1e-3 for r in kept)
+    assert kept[0]["path"].startswith("medley_solos/raw/") and kept[0]["license"] == "CC BY 4.0"
+    assert _read(tmp_path / "manifests/medley_solos.excluded.csv")[0]["label"] == "distorted electric guitar"
+
+
+def test_fsd50k_drops_music_and_keeps_clip_license(tmp_path, write_wav):
+    raw = tmp_path / "fsd50k/raw"
+    gt = raw / "FSD50K.ground_truth"
+    gt.mkdir(parents=True)
+    (gt / "dev.csv").write_text("fname,labels,mids,split\n1,Dog,/m/x,train\n2,\"Guitar,Strum\",/m/y,val\n")
+    (gt / "eval.csv").write_text("fname,labels,mids\n3,Rain,/m/z\n")
+    meta = raw / "FSD50K.metadata"
+    meta.mkdir()
+    (meta / "dev_clips_info_FSD50K.json").write_text(
+        '{"1": {"license": "http://creativecommons.org/publicdomain/zero/1.0/", "uploader": "u1"}}')
+    for n, d in [("1", "dev"), ("2", "dev"), ("3", "eval")]:
+        write_wav(raw / f"FSD50K.{d}_audio/{n}.wav")
+    s = mf.build(registry.get("fsd50k"), tmp_path, tmp_path / "m")
+    kept = {r["group"]: r for r in _read(tmp_path / "m/fsd50k.csv")}
+    assert s["kept"] == 2 and s["excluded"] == 1
+    assert kept["uploader:u1"]["license"].endswith("zero/1.0/") and kept["uploader:u1"]["split"] == "train"
+    assert kept["uploader:3"]["split"] == "test"
+
+
+def test_rawstems_groups_by_song_and_drops_vocals(tmp_path, write_wav):
+    raw = tmp_path / "rawstems/raw"
+    for rel in ["data/SongA/Guitar/Acoustic/gtr1.flac", "data/SongA/Vocals/Lead/vox.flac",
+                "data/SongA/Drums/Room/room_l.flac", "data/SongB/Bass/bass_di.flac",
+                "data/SongB/Guitar/Electric/dist_gtr.flac"]:
+        write_wav(raw / rel)
+    mf.build(registry.get("rawstems"), tmp_path, tmp_path / "m")
+    kept = _read(tmp_path / "m/rawstems.csv")
+    assert sorted(r["label"] for r in kept) == ["Bass/bass_di.flac", "Guitar/Acoustic/gtr1.flac"]
+    assert {r["group"] for r in kept} == {"SongA", "SongB"}
+    assert len(_read(tmp_path / "m/rawstems.excluded.csv")) == 3
+
+
+def test_group_never_straddles_splits(tmp_path, write_wav):
+    raw = tmp_path / "demand/raw"
+    for env in ["DKITCHEN", "OOFFICE", "STRAFFIC", "PCAFETER"]:
+        for ch in range(3):
+            write_wav(raw / f"{env}_16k/{env}/ch{ch:02d}.wav")
+    mf.build(registry.get("demand"), tmp_path, tmp_path / "m")
+    rows = _read(tmp_path / "m/demand.csv")
+    by_group = {}
+    for r in rows:
+        by_group.setdefault(r["group"], set()).add(r["split"])
+    assert len(by_group) == 4 and all(len(s) == 1 for s in by_group.values())
+
+
+def test_ir_sets_split_per_file(tmp_path, write_wav):
+    for i in range(30):
+        write_wav(tmp_path / f"mit_ir/raw/Audio/h{i:03d}.wav", seconds=0.1, sr=32000)
+    s = mf.build(registry.get("mit_ir"), tmp_path, tmp_path / "m")
+    assert s["kept"] == 30 and len(s["splits"]) >= 2
+
+
+def test_missing_raw_dir_is_a_clear_error(tmp_path):
+    with pytest.raises(FileNotFoundError, match="download"):
+        mf.build(registry.get("mit_ir"), tmp_path, tmp_path / "m")
