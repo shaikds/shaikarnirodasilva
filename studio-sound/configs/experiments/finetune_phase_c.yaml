@@ -1,0 +1,7 @@
+# Phase 2 (NOT phase 1): phase C, everything at low LR. Start from phase B's ckpt.
+defaults: [gpu_pilot.yaml]
+name: finetune_phase_c
+train:
+  init_from: outputs/finetune_phase_b/ckpt_best.pt
+  steps: 100000
+  lr: 3.0e-5

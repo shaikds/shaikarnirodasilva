@@ -1,0 +1,7 @@
+# Phase 2 (NOT phase 1): cleaner fine-tuning phase A, new head + band-energy input only.
+defaults: [gpu_pilot.yaml]
+name: finetune_phase_a
+train:
+  steps: 10000
+  lr: 3.0e-4
+  freeze: [band_split., layers., final_norm.]

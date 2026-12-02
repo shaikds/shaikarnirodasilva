@@ -119,13 +119,18 @@ def train(cfg: dict, synthetic: bool = False, resume: bool = True, max_steps: in
         out.mkdir(parents=True, exist_ok=True)
         (out / "config.yaml").write_text(dump_config(cfg))
 
-    model = build_model(cfg["model"], cfg["stft"])
-    model.cfg.grad_checkpointing = bool(tc.get("grad_checkpointing", False))
-    if cfg["model"].get("pretrained"):
-        from studio_sound.models.pretrained import load_backbone
-        report = load_backbone(model, cfg["model"]["pretrained"])
+    if cfg["model"].get("pretrained"):  # architecture + STFT come from the checkpoint
+        from studio_sound.models.pretrained import build_for_config
+        model, report = build_for_config(cfg["model"])
         if is_main:
-            print(json.dumps(report)[:2000])
+            print(json.dumps(report, default=str)[:2000])
+    else:
+        model = build_model(cfg["model"], cfg["stft"])
+    model.cfg.grad_checkpointing = bool(tc.get("grad_checkpointing", False))
+    if tc.get("init_from"):  # previous fine-tuning phase (model weights only, fresh optimizer)
+        model.load_state_dict(torch.load(tc["init_from"], map_location="cpu", weights_only=False)["model"])
+        if is_main:
+            print(f"initialised from {tc['init_from']}")
     model.to(device)
     groups = param_groups(model, tc)
     opt = torch.optim.AdamW(groups, lr=tc["lr"], betas=(0.9, 0.99), weight_decay=tc.get("weight_decay", 0.0))

@@ -98,7 +98,8 @@ train:
   val_metric: fwssnr
   ckpt_every: 2000
   freeze: []                    # parameter-name prefixes to freeze (fine-tuning phase A: everything but head)
-  lr_mult: {}                   # {prefix: multiplier}, e.g. {layers: 0.1} for phase B
+  lr_mult: {}                   # {prefix: multiplier}, e.g. {layers.: 0.1} for phase B
+  init_from: null               # ckpt to start from (previous fine-tuning phase), model weights only
   loss: {l1_weight: 1.0, stft_weight: 1.0}
 
 eval:

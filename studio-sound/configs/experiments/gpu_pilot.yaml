@@ -1,0 +1,33 @@
+# Phase 1 task 6: one-hour GPU pilot on one RTX 4090 (run on the cluster, not in the cloud).
+#   bash scripts/gpu_pilot.sh
+# BS-RoFormer-SW backbone (architecture + STFT read from the checkpoint), new direct head,
+# 44.1 kHz simulator output, bf16 + gradient checkpointing.
+defaults: [../base.yaml]
+
+name: gpu_pilot
+
+model:
+  pretrained: ${env:STUDIO_DATA,data}/bs_roformer_sw/raw   # folder with the .ckpt and its .yaml
+  params:
+    band_energy: true          # architecture keys are ignored: they come from the checkpoint
+
+train:
+  precision: bf16
+  grad_checkpointing: true
+  num_workers: 8
+  lr: 1.0e-4
+
+pilot:
+  segments_s: [3, 6, 8, 10, 12]
+  max_batch: 64
+  probe_steps: 8               # timed steps per (segment, batch, mode) probe, after 2 warm-up steps
+  modes: [full, head_only]     # full = phase C (worst-case memory); head_only = phase A
+  sim_seconds: 60              # time spent measuring simulator throughput (one worker)
+  e2e_minutes: 20              # real training on simulator output at the chosen setting
+  # Phase 2 cleaner budget ASSUMPTIONS for the GPU-days estimate (not decided anywhere yet;
+  # edit and re-run `--estimate-only` to re-plan). Polisher (GAN) not included.
+  phase2:
+    segment_s: 6
+    global_batch: 32
+    steps: {A: 10000, B: 50000, C: 100000}
+    gpus: 4

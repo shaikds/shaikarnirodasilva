@@ -1,0 +1,9 @@
+# Phase 2 (NOT phase 1): phase B, + transformer layers at ~10x lower LR. Start from phase A's ckpt.
+defaults: [gpu_pilot.yaml]
+name: finetune_phase_b
+train:
+  init_from: outputs/finetune_phase_a/ckpt_best.pt
+  steps: 50000
+  lr: 3.0e-4
+  freeze: [band_split.]
+  lr_mult: {layers.: 0.1, final_norm.: 0.1}
