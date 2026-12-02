@@ -1,0 +1,8 @@
+# Task 5, DSME protocol: both. DSME reference (arXiv 2609.03357): denoising fwSSNR 14.80 (DSME),
+# 14.22 (MP-SENet); dereverberation fwSSNR 12.15 (DSME).
+defaults: [repro_16k.yaml]
+
+name: repro_16k_both
+sim:
+  room: {enabled: true}
+  noise: {enabled: true}

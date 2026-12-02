@@ -1,18 +1,41 @@
-# Task 5: DSME-protocol reproduction on Medley-solos-DB at 16 kHz,
-# small band-split cleaner trained from scratch. Filled in during task 5.
+# Task 5 base: DSME-protocol reproduction on Medley-solos-DB at 16 kHz, small band-split
+# cleaner with a direct-mapping head, trained FROM SCRATCH. Variants: repro_16k_{denoise,dereverb,both}.
 defaults: [../base.yaml]
 
 name: repro_16k
 
 audio:
   sample_rate: 16000
-  segment_seconds: 2.972   # Medley-solos-DB clip length (65536 samples at 22.05 kHz)
+  segment_seconds: 2.972         # one Medley-solos-DB clip (65536 samples at 22.05 kHz)
 
-stft:
-  n_fft: 512
-  hop_length: 160
-  win_length: 512
+stft: {n_fft: 512, hop_length: 128, win_length: 512}
+
+sim:
+  preroll_seconds: 0.5
+  pools:
+    source: {datasets: [medley_solos]}
+    noise: {datasets: [demand]}
+    rir: {datasets: [dns5_rir], simulated_fraction: 0.0}
+    mic_ir: {}
+  source: {level_dbfs: [-30.0, -18.0], min_activity: 0.3}
+  room: {enabled: true, prob: 1.0}
+  noise: {enabled: true, prob: 1.0, snr_db: [0.0, 5.0], second_noise_prob: 0.0}
+  mic: {enabled: false}
+  phone: {enabled: false}
+  output: {target_level: tracked}  # noisy = clean (+ reverb) + noise, no renormalisation
 
 model:
   name: bs_roformer_small_direct
   pretrained: null
+  params: {dim: 128, depth: 4, heads: 4, dim_head: 32}
+
+train:
+  batch_size: 16
+  steps: 150000
+  lr: 5.0e-4
+  warmup_steps: 2000
+  grad_checkpointing: false
+  num_workers: 12
+  val_every: 5000
+  val_n: 200
+  ckpt_every: 5000

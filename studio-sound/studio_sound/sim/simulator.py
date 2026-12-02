@@ -86,9 +86,9 @@ class DamageSimulator:
         best, best_act, meta = None, -1.0, {}
         for _ in range(int(c.get("max_tries", 20))):
             x, m = self.pools["source"].item(rng, length / sr)
-            if len(x) < length:
-                x = np.concatenate([x, np.zeros(length - len(x), np.float32)])
-            x = x[:length]
+            if len(x) < length:  # short file: pad at the start (pre-roll), keep the audio in the excerpt
+                x = np.concatenate([np.zeros(length - len(x), np.float32), x])
+            x = x[-length:]
             act = float(dsp.active_frames(x[-int(self.seconds * sr):], sr, floor_db=-60).mean())
             if dsp.rms(x) > 1e-5 and act > best_act:
                 best, best_act, meta = x, act, m

@@ -72,17 +72,35 @@ sim:
 
 model:
   name: bs_roformer_direct
-  pretrained: null
+  pretrained: null              # path to a BS-RoFormer checkpoint (task 6 / phase 2)
+  params:                       # studio_sound/models/bs_roformer.py RoFormerConfig
+    dim: 128
+    depth: 4
+    heads: 4
+    dim_head: 32
+    audio_channels: 1
+    band_energy: true
 
 train:
   batch_size: 4
   steps: 100000
   lr: 3.0e-4
+  warmup_steps: 1000
+  min_lr_ratio: 0.05
+  weight_decay: 0.0
+  grad_clip: 5.0
   precision: bf16
   grad_checkpointing: true
-  num_workers: 4
+  num_workers: 8
   log_every: 50
+  val_every: 2000
+  val_n: 64
+  val_metric: fwssnr
+  ckpt_every: 2000
+  freeze: []                    # parameter-name prefixes to freeze (fine-tuning phase A: everything but head)
+  lr_mult: {}                   # {prefix: multiplier}, e.g. {layers: 0.1} for phase B
+  loss: {l1_weight: 1.0, stft_weight: 1.0}
 
 eval:
   note_check:
-    threshold: null     # calibrated in task 4
+    thresholds: configs/eval/note_check.yaml

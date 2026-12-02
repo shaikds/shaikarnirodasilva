@@ -1,4 +1,5 @@
 # CPU smoke test: a few steps on tiny inputs, proves the code runs.
+#   python -m studio_sound.train.train configs/experiments/smoke.yaml --synthetic
 defaults: [../base.yaml]
 
 name: smoke
@@ -6,12 +7,19 @@ deterministic: true
 device: cpu
 
 audio:
-  segment_seconds: 2.0
+  segment_seconds: 1.0
+
+model:
+  params: {dim: 32, depth: 1, heads: 2, dim_head: 16}
 
 train:
   batch_size: 2
   steps: 5
+  warmup_steps: 1
   precision: fp32
   grad_checkpointing: false
   num_workers: 0
   log_every: 1
+  val_every: 5
+  val_n: 2
+  ckpt_every: 5

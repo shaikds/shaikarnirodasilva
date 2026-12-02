@@ -37,7 +37,7 @@ def main(argv=None):
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--max-order-cap", type=int, default=150)
     p.add_argument("--root", type=Path, default=None)
-    args = p.parse_args(argv)
+    args = p.parse_intermixed_args(argv)
     out = (args.root or data_root()) / "pra_rir" / "raw"
     out.mkdir(parents=True, exist_ok=True)
     jobs = [(i, args.sr, out, args.seed, args.max_order_cap) for i in range(args.n)]

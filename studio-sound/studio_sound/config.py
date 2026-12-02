@@ -134,7 +134,7 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Print a resolved experiment config.")
     p.add_argument("config", help="path to an experiment YAML")
     p.add_argument("overrides", nargs="*", help="key.sub=value overrides")
-    args = p.parse_args(argv)
+    args = p.parse_intermixed_args(argv)
     sys.stdout.write(dump_config(load_config(args.config, args.overrides)))
     return 0
 

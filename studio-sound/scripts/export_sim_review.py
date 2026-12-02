@@ -32,7 +32,7 @@ def main(argv=None) -> int:
     p.add_argument("--out", type=Path, default=Path("outputs/sim_review"))
     p.add_argument("--split", default="val", help="manifest split to draw ingredients from")
     p.add_argument("--synthetic", action="store_true", help="synthetic ingredients (no data needed)")
-    args = p.parse_args(argv)
+    args = p.parse_intermixed_args(argv)
 
     cfg = load_config(args.config, args.overrides)
     seed_everything(cfg["seed"])
