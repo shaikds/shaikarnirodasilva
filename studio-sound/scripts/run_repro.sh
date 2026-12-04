@@ -30,11 +30,11 @@ python -c "import torch; assert torch.cuda.is_available(), 'no GPU'; print(torch
 # 1. fixed test set (Medley-solos-DB test split, DEMAND/DNS test splits), same for every model
 [ -d "$OUT/testset_test/degraded" ] || python scripts/make_testset.py "$CFG" --n "$N_TEST" --split test
 
-# 2. train from scratch (resumes from $OUT/ckpt_last.pt)
+# 2. train from scratch (Lightning; resumes from $OUT/ckpt_last.ckpt)
 python -m studio_sound.train.train "$CFG"
 
 # 3. restore the test set and score it
-python -m studio_sound.infer --ckpt "$OUT/ckpt_best.pt" --in "$OUT/testset_test/degraded" --out "$OUT/testset_test/pred"
+python -m studio_sound.infer --ckpt "$OUT/ckpt_best.ckpt" --in "$OUT/testset_test/degraded" --out "$OUT/testset_test/pred"
 python -m studio_sound.eval --pred "$OUT/testset_test/pred" --ref "$OUT/testset_test/clean" \
   --input "$OUT/testset_test/degraded" --out "$OUT/testset_test/eval_pred"
 python -m studio_sound.eval --pred "$OUT/testset_test/degraded" --ref "$OUT/testset_test/clean" \

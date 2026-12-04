@@ -85,10 +85,12 @@ def test_gpu_pilot_dry_run(tmp_path):
 
 
 def test_train_with_pretrained_backbone(tmp_path):
-    """train.py builds the model from the checkpoint when model.pretrained is set."""
-    from studio_sound.config import load_config
-    from studio_sound.train.train import train
+    """train.py builds the model from the checkpoint when model.pretrained is set, and the
+    Lightning checkpoint reloads later without the pretrained file."""
     from pathlib import Path
+    from studio_sound.config import load_config
+    from studio_sound.infer import load_cleaner
+    from studio_sound.train.train import train
     _, ckpt = fake_separator(tmp_path)
     root = Path(__file__).resolve().parents[1]
     cfg = load_config(root / "configs/experiments/smoke.yaml",
@@ -96,3 +98,34 @@ def test_train_with_pretrained_backbone(tmp_path):
                        "audio.sample_rate=16000", "train.val_n=1"])
     res = train(cfg, synthetic=True, resume=False)
     assert res["steps"] == 2 and "val_final" in res
+    ckpt.unlink()  # the separator checkpoint is gone; the trained one must not need it
+    module, _ = load_cleaner(tmp_path / "run" / "ckpt_last.ckpt")
+    assert module.model.cfg.audio_channels == 2 and module.model.cfg.dim == 32
+
+
+def test_pilot_sweep_handles_oom(monkeypatch):
+    """Out-of-memory inside Lightning's fit ends the batch doubling and tries the midpoint."""
+    import importlib.util
+    from pathlib import Path
+    from studio_sound.config import load_config
+    from studio_sound.models.bs_roformer import BSRoFormerCleaner, RoFormerConfig
+    from studio_sound.train.module import CleanerModule
+    root = Path(__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location("gpu_pilot", root / "scripts" / "gpu_pilot.py")
+    pilot = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pilot)
+    orig = CleanerModule.training_step
+
+    def fake_oom(self, batch, batch_idx):
+        if batch[0].shape[0] >= 3:
+            raise torch.OutOfMemoryError("CUDA out of memory (simulated)")
+        return orig(self, batch, batch_idx)
+
+    monkeypatch.setattr(CleanerModule, "training_step", fake_oom)
+    cfg = load_config(root / "configs/experiments/gpu_pilot.yaml")
+    pilot.deep_update(cfg, pilot.DRY_RUN)
+    cfg["pilot"].update(segments_s=[0.25], max_batch=8, probe_steps=1, modes=["full"])
+    model = BSRoFormerCleaner(RoFormerConfig(**ARCH))
+    rows = pilot.sweep(model, cfg, log=lambda r: None)
+    assert [(r["batch"], r["ok"]) for r in rows] == [(1, True), (2, True), (4, False), (3, False)]
+    assert pilot.best_per_segment(rows)[("full", 0.25)]["batch"] == 2

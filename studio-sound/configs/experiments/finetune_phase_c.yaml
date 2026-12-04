@@ -2,6 +2,6 @@
 defaults: [gpu_pilot.yaml]
 name: finetune_phase_c
 train:
-  init_from: outputs/finetune_phase_b/ckpt_best.pt
+  init_from: outputs/finetune_phase_b/ckpt_best.ckpt
   steps: 100000
   lr: 3.0e-5

@@ -27,10 +27,11 @@ What it does (`scripts/gpu_pilot.py`, config `configs/experiments/gpu_pilot.yaml
 2. Loads the backbone, adds the new zero-initialised direct head (starts as identity).
 3. For segment lengths 3/6/8/10/12 s, in full fine-tuning (phase C, worst-case memory) and
    head-only (phase A) mode: doubles the batch until out-of-memory, then tries the midpoint.
-   bf16 autocast + gradient checkpointing, AdamW. Records peak memory and samples/second.
+   Each probe is a short Lightning `Trainer.fit` of the project's CleanerModule (bf16-mixed,
+   gradient checkpointing, AdamW, gradient clipping). Records peak memory and samples/second.
 4. Measures damage-simulator speed (pairs/second per data worker) on the real pools.
-5. Trains for 20 minutes on simulator output at the chosen setting (loss must fall; reports
-   how long the GPU waits for data).
+5. Trains for 20 minutes on simulator output at the chosen setting with the same
+   LightningModule + DataModule as phase 2 (loss must fall; reports how long the GPU waits for data).
 6. Estimates GPU-days for the phase 2 cleaner from the `pilot.phase2` assumptions
    (phases A/B/C = 10k/50k/100k steps, global batch 32 × 6 s, 4 GPUs). These step counts
    are placeholders, not decisions; change them and re-run with `--estimate-only`.

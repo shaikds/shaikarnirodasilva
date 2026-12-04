@@ -25,6 +25,7 @@ This file is the source of truth if they disagree.
 | Runtime | Offline, GPU server, non-causal (whole clip). Long clips: overlap-add chunks |
 | License | Research / non-commercial release. Borrowed weights: BS-RoFormer-SW (CC-BY-NC-SA-4.0), A2SB (NVIDIA non-commercial). RawStems audio rights stay with creators |
 | Compute | University RTX 4090 cluster (24 GB). bf16, gradient checkpointing, DDP |
+| Training framework | **PyTorch Lightning** for everything that trains or runs the model (training, validation, checkpoints, DDP, bf16, inference, GPU pilot). The network stays a plain `nn.Module` (owner's decision, 2026-12-04) |
 
 ## Where things run
 

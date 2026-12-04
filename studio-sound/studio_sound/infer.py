@@ -1,9 +1,11 @@
-"""Run a trained cleaner on audio files, whole clip at a time or in overlap-add chunks.
+"""Run a trained cleaner on audio files with Lightning's ``Trainer.predict``.
 
-    python -m studio_sound.infer --ckpt outputs/X/ckpt_best.pt --in DIR_OR_FILE --out DIR
+    python -m studio_sound.infer --ckpt outputs/X/ckpt_best.ckpt --in DIR_OR_FILE --out DIR
+    python -m studio_sound.infer ... --devices 4          # split the files over 4 GPUs
 
-Long clips are cut into ``--chunk`` second pieces with ``--overlap`` (fraction) and
-recombined with complementary Hann cross-fades (no seams).
+Each file is restored whole, or in ``--chunk`` second pieces with ``--overlap`` (fraction)
+recombined with complementary sin² cross-fades (no seams). Output: ``<stem>_pred.wav``,
+24-bit, at the model rate or ``--out-sr``.
 """
 
 from __future__ import annotations
@@ -12,23 +14,52 @@ import argparse
 import sys
 from pathlib import Path
 
+import lightning as L
 import numpy as np
 import soundfile as sf
 import torch
+from lightning.pytorch.callbacks import BasePredictionWriter
+from torch.utils.data import DataLoader, Dataset
 
-from studio_sound.models.bs_roformer import build_model
 from studio_sound.sim.dsp import resample
-from studio_sound.utils import get_device
 
 AUDIO_EXT = {".wav", ".flac", ".mp3", ".ogg", ".m4a"}
 
 
-def load_checkpoint(path: Path, device):
-    state = torch.load(path, map_location="cpu", weights_only=False)
-    cfg = state["cfg"]
-    model = build_model(cfg["model"], cfg["stft"])
-    model.load_state_dict(state["model"])
-    return model.to(device).eval(), cfg
+def load_cleaner(path: Path):
+    """(CleanerModule in eval mode, its config) from a Lightning checkpoint."""
+    from studio_sound.train.module import CleanerModule
+    module = CleanerModule.load_from_checkpoint(path, map_location="cpu", weights_only=False)
+    return module.eval(), module.cfg
+
+
+class AudioFiles(Dataset):
+    """Mono float32 audio at the model rate, one file per item."""
+
+    def __init__(self, files: list[Path], sr: int):
+        self.files, self.sr = files, sr
+
+    def __len__(self):
+        return len(self.files)
+
+    def __getitem__(self, i):
+        x, fsr = sf.read(str(self.files[i]), dtype="float32", always_2d=True)
+        return {"audio": resample(x.mean(1), fsr, self.sr).astype(np.float32), "path": str(self.files[i])}
+
+
+def first(batch):
+    """collate for batch_size=1: keep the file's numpy array and path as they are."""
+    return batch[0]
+
+
+class WavWriter(BasePredictionWriter):
+    def __init__(self, out: Path, sr: int, out_sr: int | None):
+        super().__init__(write_interval="batch")
+        self.out, self.sr, self.out_sr = out, sr, out_sr or sr
+
+    def write_on_batch_end(self, trainer, pl_module, prediction, batch_indices, batch, batch_idx, dataloader_idx):
+        name = Path(prediction["path"]).stem.replace("_degraded", "") + "_pred.wav"
+        sf.write(self.out / name, resample(prediction["audio"], self.sr, self.out_sr), self.out_sr, subtype="PCM_24")
 
 
 @torch.no_grad()
@@ -67,21 +98,28 @@ def main(argv=None) -> int:
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--chunk", type=float, default=None, help="seconds (default: the training segment)")
     p.add_argument("--overlap", type=float, default=0.25)
+    p.add_argument("--batch", type=int, default=4, help="chunks per forward pass")
     p.add_argument("--out-sr", type=int, default=None, help="resample output (the app uses 48000)")
+    p.add_argument("--accelerator", default="auto")
+    p.add_argument("--devices", default="1")
+    p.add_argument("--precision", default="32-true", help="e.g. bf16-mixed on a GPU")
     args = p.parse_args(argv)
-    device = get_device()
-    model, cfg = load_checkpoint(args.ckpt, device)
+    from studio_sound.train.callbacks import quiet_lightning
+    quiet_lightning()
+    module, cfg = load_cleaner(args.ckpt)
     sr = cfg["audio"]["sample_rate"]
-    chunk = args.chunk or cfg["audio"]["segment_seconds"]
+    module.predict_cfg = {"chunk_s": args.chunk or cfg["audio"]["segment_seconds"], "overlap": args.overlap,
+                          "batch": args.batch}
     files = [args.inp] if args.inp.is_file() else sorted(p for p in args.inp.rglob("*") if p.suffix.lower() in AUDIO_EXT)
     args.out.mkdir(parents=True, exist_ok=True)
-    for f in files:
-        x, fsr = sf.read(str(f), dtype="float32", always_2d=True)
-        x = resample(x.mean(1), fsr, sr)
-        y = restore(model, x, sr, chunk, args.overlap, device)
-        osr = args.out_sr or sr
-        sf.write(args.out / (f.stem.replace("_degraded", "") + "_pred.wav"), resample(y, sr, osr), osr, subtype="PCM_24")
-    print(f"restored {len(files)} file(s) → {args.out}")
+    loader = DataLoader(AudioFiles(files, sr), batch_size=1, collate_fn=first, num_workers=2)  # one file per step
+    devices = int(args.devices) if args.devices.isdigit() else args.devices
+    trainer = L.Trainer(accelerator=args.accelerator, devices=devices, precision=args.precision, logger=False,
+                        callbacks=[WavWriter(args.out, sr, args.out_sr)], enable_progress_bar=False,
+                        enable_model_summary=False)
+    trainer.predict(module, loader, return_predictions=False)
+    if trainer.is_global_zero:
+        print(f"restored {len(files)} file(s) → {args.out}")
     return 0
 
 

@@ -10,6 +10,7 @@ requires-python = ">=3.11"
 license = { text = "Research / non-commercial (see docs/LICENSES.md)" }
 dependencies = [
   "torch>=2.2",
+  "lightning>=2.4",
   "torchaudio>=2.2",
   "numpy>=1.26",
   "scipy>=1.11",

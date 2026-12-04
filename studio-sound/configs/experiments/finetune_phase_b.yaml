@@ -2,7 +2,7 @@
 defaults: [gpu_pilot.yaml]
 name: finetune_phase_b
 train:
-  init_from: outputs/finetune_phase_a/ckpt_best.pt
+  init_from: outputs/finetune_phase_a/ckpt_best.ckpt
   steps: 50000
   lr: 3.0e-4
   freeze: [band_split.]

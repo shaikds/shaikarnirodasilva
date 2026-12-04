@@ -82,6 +82,12 @@ model:
     band_energy: true
 
 train:
+  # PyTorch Lightning Trainer settings (studio_sound/train/train.py)
+  devices: 1                    # GPUs per node; >1 = DDP (Lightning starts the processes)
+  num_nodes: 1
+  accumulate_grad_batches: 1
+  progress_bar: false           # JSON log lines instead (readable in cluster job logs)
+  tensorboard: false            # metrics.csv is always written
   batch_size: 4
   steps: 100000
   lr: 3.0e-4
@@ -95,6 +101,7 @@ train:
   log_every: 50
   val_every: 2000
   val_n: 64
+  val_batch_size: 8
   val_metric: fwssnr
   ckpt_every: 2000
   freeze: []                    # parameter-name prefixes to freeze (fine-tuning phase A: everything but head)

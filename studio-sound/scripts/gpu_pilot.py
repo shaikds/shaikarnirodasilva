@@ -7,10 +7,12 @@
 Steps
 1. Load BS-RoFormer-SW (architecture + STFT from the checkpoint), new direct head (identity at init).
 2. Memory/speed sweep: for each segment length and mode (full = phase C, head_only = phase A),
-   double the batch until out-of-memory, then try the midpoint. bf16 + gradient checkpointing.
-   Random input (speed of the model alone).
+   double the batch until out-of-memory, then try the midpoint. Each probe is a short
+   Lightning ``Trainer.fit`` of the project's CleanerModule: bf16-mixed, gradient
+   checkpointing, gradient clipping, AdamW. Random input (speed of the model alone).
 3. Simulator throughput: pairs/s from one data worker on the real pools.
-4. End-to-end: real training on simulator output at the chosen setting for ``e2e_minutes``.
+4. End-to-end: real training (CleanerModule + SimulatorDataModule, i.e. the same code as
+   phase 2) on simulator output at the chosen setting for ``e2e_minutes`` (Trainer max_time).
 5. GPU-days estimate for the phase 2 cleaner from the ``pilot.phase2`` assumptions.
 
 Writes outputs/<name>/pilot.json and docs/pilot.md (dry runs write outputs/<name>_dryrun/ only).
@@ -19,6 +21,7 @@ Writes outputs/<name>/pilot.json and docs/pilot.md (dry runs write outputs/<name
 from __future__ import annotations
 
 import argparse
+import copy
 import gc
 import json
 import math
@@ -27,19 +30,23 @@ import sys
 import time
 from pathlib import Path
 
+import lightning as L
 import torch
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, Dataset
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from studio_sound.config import load_config  # noqa: E402
 from studio_sound.models.bs_roformer import build_model  # noqa: E402
-from studio_sound.train.data import SimulatedPairs, worker_init  # noqa: E402
-from studio_sound.train.losses import RestorationLoss  # noqa: E402
-from studio_sound.utils import data_root, get_device, seed_everything  # noqa: E402
+from studio_sound.train.callbacks import SpeedMonitor, StepTimer, quiet_lightning  # noqa: E402
+from studio_sound.train.data import SimulatedPairs, SimulatorDataModule  # noqa: E402
+from studio_sound.train.module import CleanerModule  # noqa: E402
+from studio_sound.train.train import build_trainer  # noqa: E402
+from studio_sound.utils import data_root  # noqa: E402
 
-BACKBONE = ("band_split.", "layers.", "final_norm.")
+BACKBONE = ["band_split.", "layers.", "final_norm."]
+WARMUP = 2
 DRY_RUN = {
     "device": "cpu",
     "model": {"pretrained": None, "params": {"dim": 32, "depth": 1, "heads": 2, "dim_head": 16, "audio_channels": 2}},
@@ -64,31 +71,27 @@ def load_model(cfg: dict):
         model, report = build_for_config(cfg["model"])
     else:
         model, report = build_model(cfg["model"], cfg["stft"]), {"note": "random init (no checkpoint)"}
-    model.cfg.grad_checkpointing = bool(cfg["train"].get("grad_checkpointing", True))
     report["params_M"] = round(sum(p.numel() for p in model.parameters()) / 1e6, 2)
     return model, report
 
 
-def set_mode(model, mode: str) -> list:
-    for name, p in model.named_parameters():
-        p.requires_grad_(not (mode == "head_only" and name.startswith(BACKBONE)))
-    return [p for p in model.parameters() if p.requires_grad]
+def mode_cfg(cfg: dict, mode: str, **train) -> dict:
+    """Config for one pilot run: phase A (head_only) freezes the backbone; constant LR;
+    one GPU, no validation, no checkpoints."""
+    c = copy.deepcopy(cfg)
+    c["train"].update(freeze=BACKBONE if mode == "head_only" else [], lr_mult={}, warmup_steps=0,
+                      min_lr_ratio=1.0, steps=10**9, devices=1, num_nodes=1, val_n=0, init_from=None, **train)
+    return c
 
 
-def sync(device):
-    if device.type == "cuda":
-        torch.cuda.synchronize(device)
+def pilot_trainer(cfg: dict, steps: int, callbacks: list, **kw) -> L.Trainer:
+    return build_trainer(cfg, steps, callbacks, enable_checkpointing=False, enable_model_summary=False, **kw)
 
 
-def free(device):
+def free():
     gc.collect()
-    if device.type == "cuda":
+    if torch.cuda.is_available():
         torch.cuda.empty_cache()
-
-
-def autocast(device, cfg):
-    on = device.type == "cuda" and cfg["train"].get("precision") == "bf16"
-    return torch.autocast(device.type, dtype=torch.bfloat16, enabled=on)
 
 
 def is_oom(e: BaseException) -> bool:
@@ -97,59 +100,61 @@ def is_oom(e: BaseException) -> bool:
 
 # ------------------------------------------------------------------ 2. sweep
 
-def probe(model, mode, seg_s, batch, cfg, device, steps) -> dict:
-    sr = cfg["audio"]["sample_rate"]
-    n = int(round(seg_s * sr))
+class RandomPairs(Dataset):
+    """Noise in, same noise as target: measures the model, not the data pipeline."""
+
+    def __init__(self, n_items: int, n_samples: int):
+        self.n_items, self.n_samples = n_items, n_samples
+
+    def __len__(self):
+        return self.n_items
+
+    def __getitem__(self, i):
+        x = 0.1 * torch.randn(self.n_samples, generator=torch.Generator().manual_seed(i))
+        return x, x
+
+
+def probe(model, mode, seg_s, batch, cfg, steps) -> dict:
+    """One Lightning fit of WARMUP + steps optimiser steps; time the last ``steps``."""
     rec = {"mode": mode, "segment_s": seg_s, "batch": batch}
-    opt = None
+    c = mode_cfg(cfg, mode, batch_size=batch)
+    n = int(round(seg_s * c["audio"]["sample_rate"]))
+    loader = DataLoader(RandomPairs((WARMUP + steps) * batch, n), batch_size=batch, num_workers=0)
+    timer = StepTimer(WARMUP)
+    module = CleanerModule(c, model=model)
+    trainer = pilot_trainer(c, WARMUP + steps, [timer])
+    oom = False
+    if torch.cuda.is_available():
+        torch.cuda.reset_peak_memory_stats()
     try:
-        params = set_mode(model, mode)
-        opt = torch.optim.AdamW(params, lr=1e-5)
-        loss_fn = RestorationLoss(**cfg["train"].get("loss", {})).to(device)
-        x = 0.1 * torch.randn(batch, n, device=device)
-        if device.type == "cuda":
-            torch.cuda.reset_peak_memory_stats(device)
-
-        def step():
-            with autocast(device, cfg):
-                y = model(x)
-            loss, _ = loss_fn(y.float(), x)
-            opt.zero_grad(set_to_none=True)
-            loss.backward()
-            opt.step()
-
-        for _ in range(2):
-            step()
-        sync(device)
-        t = time.perf_counter()
-        for _ in range(steps):
-            step()
-        sync(device)
-        dt = (time.perf_counter() - t) / steps
-        rec.update(ok=True, step_s=round(dt, 4), samples_per_s=round(batch / dt, 2),
-                   audio_s_per_s=round(batch * seg_s / dt, 1))
-        if device.type == "cuda":
-            rec["peak_gb"] = round(torch.cuda.max_memory_allocated(device) / 2**30, 2)
-            rec["reserved_gb"] = round(torch.cuda.max_memory_reserved(device) / 2**30, 2)
+        trainer.fit(module, train_dataloaders=loader)
     except (RuntimeError, torch.OutOfMemoryError) as e:
         if not is_oom(e):
             raise
+        oom = True
+    if oom:
         rec.update(ok=False, error="OOM")
-    finally:
-        del opt
-        model.zero_grad(set_to_none=True)
-        free(device)
+    else:
+        dt = timer.step_s
+        rec.update(ok=True, step_s=round(dt, 4), samples_per_s=round(batch / dt, 2),
+                   audio_s_per_s=round(batch * seg_s / dt, 1))
+        if torch.cuda.is_available():
+            rec["peak_gb"] = round(torch.cuda.max_memory_allocated() / 2**30, 2)
+            rec["reserved_gb"] = round(torch.cuda.max_memory_reserved() / 2**30, 2)
+    del trainer, module
+    model.zero_grad(set_to_none=True)
+    free()
     return rec
 
 
-def sweep(model, cfg, device, log) -> list[dict]:
+def sweep(model, cfg, log) -> list[dict]:
     pc = cfg["pilot"]
     out = []
     for mode in pc.get("modes", ["full", "head_only"]):
         for seg in pc["segments_s"]:
             b, last_ok, first_bad = 1, 0, None
             while b <= pc["max_batch"]:
-                r = probe(model, mode, seg, b, cfg, device, pc["probe_steps"])
+                r = probe(model, mode, seg, b, cfg, pc["probe_steps"])
                 out.append(r)
                 log(r)
                 if not r["ok"]:
@@ -158,7 +163,7 @@ def sweep(model, cfg, device, log) -> list[dict]:
                 last_ok, b = b, b * 2
             if last_ok and first_bad and first_bad - last_ok > 1:
                 mid = (last_ok + first_bad) // 2
-                r = probe(model, mode, seg, mid, cfg, device, pc["probe_steps"])
+                r = probe(model, mode, seg, mid, cfg, pc["probe_steps"])
                 out.append(r)
                 log(r)
             if last_ok == 0:  # batch 1 doesn't fit: longer segments won't either
@@ -194,49 +199,27 @@ def sim_throughput(cfg, synthetic, seconds) -> dict:
 
 # ------------------------------------------------------------------ 4. end-to-end
 
-def end_to_end(model, cfg, device, seg_s, batch, minutes, synthetic, log) -> dict:
-    cfg = json.loads(json.dumps(cfg))
-    cfg["audio"]["segment_seconds"] = seg_s
-    workers = cfg["train"].get("num_workers", 0)
-    ds = SimulatedPairs(cfg, data_root(), "train", length=10**7, seed=cfg["seed"], synthetic=synthetic)
-    loader = DataLoader(ds, batch_size=batch, num_workers=workers, worker_init_fn=worker_init,
-                        pin_memory=device.type == "cuda", drop_last=True, persistent_workers=False,
-                        prefetch_factor=4 if workers else None)
-    params = set_mode(model, "full")
-    opt = torch.optim.AdamW(params, lr=cfg["train"]["lr"], betas=(0.9, 0.99))
-    loss_fn = RestorationLoss(**cfg["train"].get("loss", {})).to(device)
-    if device.type == "cuda":
-        torch.cuda.reset_peak_memory_stats(device)
-    losses, wait, steps, t0 = [], 0.0, 0, time.perf_counter()
-    tw = time.perf_counter()
-    for deg, tgt in loader:
-        wait += time.perf_counter() - tw
-        deg, tgt = deg.to(device, non_blocking=True), tgt.to(device, non_blocking=True)
-        with autocast(device, cfg):
-            pred = model(deg)
-        loss, _ = loss_fn(pred.float(), tgt)
-        opt.zero_grad(set_to_none=True)
-        loss.backward()
-        torch.nn.utils.clip_grad_norm_(params, cfg["train"].get("grad_clip", 5.0))
-        opt.step()
-        steps += 1
-        losses.append(loss.item())
-        if steps % 50 == 0 or steps == 1:
-            log({"e2e_step": steps, "loss": round(losses[-1], 4)})
-        sync(device)
-        tw = time.perf_counter()
-        if tw - t0 > minutes * 60:
-            break
-    el = time.perf_counter() - t0
+def end_to_end(model, cfg, seg_s, batch, minutes, synthetic, log) -> dict:
+    """Real training (the project's LightningModule + DataModule) on simulator output."""
+    c = mode_cfg(cfg, "full", batch_size=batch, log_every=50)
+    c["audio"]["segment_seconds"] = seg_s
+    workers = c["train"].get("num_workers", 0)
+    speed = SpeedMonitor(50, sync=True, keep_losses=True)
+    module = CleanerModule(c, model=model)
+    trainer = pilot_trainer(c, 10**7, [speed], max_time={"seconds": minutes * 60})
+    trainer.fit(module, datamodule=SimulatorDataModule(c, synthetic=synthetic))
+    losses = speed.losses
     k = max(1, len(losses) // 10)
-    rec = {"segment_s": seg_s, "batch": batch, "workers": workers, "steps": steps, "seconds": round(el, 1),
-           "samples_per_s": round(steps * batch / el, 2), "audio_s_per_s": round(steps * batch * seg_s / el, 1),
-           "data_wait_frac": round(wait / el, 3),
+    s = speed.summary()
+    rec = {"segment_s": seg_s, "batch": batch, "workers": workers, "steps": trainer.global_step, **s,
+           "audio_s_per_s": round(s["samples_per_s"] * seg_s, 1),
            "loss_first10pct": round(sum(losses[:k]) / k, 4), "loss_last10pct": round(sum(losses[-k:]) / k, 4)}
-    if device.type == "cuda":
-        rec["peak_gb"] = round(torch.cuda.max_memory_allocated(device) / 2**30, 2)
-    del opt
-    free(device)
+    if torch.cuda.is_available():
+        rec["peak_gb"] = round(torch.cuda.max_memory_allocated() / 2**30, 2)
+    for i in range(0, len(losses), 50):
+        log({"e2e_step": i + 1, "loss": round(losses[i], 4)})
+    del trainer, module
+    free()
     return rec
 
 
@@ -289,11 +272,13 @@ def write_md(pilot: dict, path: Path, dry: bool) -> None:
     lines = ["# GPU pilot (phase 1 task 6)", ""]
     if dry:
         lines += ["**DRY RUN on CPU with a tiny random model: these numbers mean nothing.**", ""]
-    lines += [f"Run {pilot['date']} on `{pilot['device_name']}` (torch {pilot['torch']}), config "
+    lines += [f"Run {pilot['date']} on `{pilot['device_name']}` (torch {pilot['torch']}, "
+              f"lightning {pilot.get('lightning', '?')}), config "
               f"`{pilot['config']}`, git `{pilot['git']}`.", "",
               "## Model", "", "```json", json.dumps(pilot["model"], indent=2, default=str)[:3000], "```", "",
               "## Largest batch that fits, per segment length", "",
-              "bf16 autocast + gradient checkpointing, AdamW, random input. `full` = all weights train "
+              "Lightning `Trainer.fit` of the CleanerModule: bf16-mixed, gradient checkpointing, AdamW, gradient "
+              "clipping, random input. `full` = all weights train "
               "(phase C, worst case); `head_only` = phase A.", "",
               table(pilot["best"], ["mode", "segment_s", "batch", "peak_gb", "reserved_gb", "step_s",
                                     "samples_per_s", "audio_s_per_s"]),
@@ -360,9 +345,9 @@ def main(argv=None) -> int:
         print(json.dumps(pilot["estimate"], indent=2))
         return 0
 
-    seed_everything(cfg["seed"])
-    device = get_device(cfg.get("device", "auto"))
-    if device.type != "cuda" and not args.dry_run:
+    quiet_lightning()
+    L.seed_everything(cfg["seed"], verbose=False)
+    if not torch.cuda.is_available() and not args.dry_run:
         print("no CUDA device: the pilot needs a GPU (use --dry-run to test the script on CPU)", file=sys.stderr)
         return 2
     log_f = open(out / "pilot.jsonl", "a")
@@ -372,13 +357,12 @@ def main(argv=None) -> int:
         log_f.write(json.dumps(rec) + "\n")
 
     model, report = load_model(cfg)
-    model.to(device).train()
     log({"model": report})
     pilot = {"date": time.strftime("%Y-%m-%d %H:%M"), "config": cfg["meta"]["config_path"], "git": git_rev(),
-             "device_name": torch.cuda.get_device_name(device) if device.type == "cuda" else platform.processor() or "cpu",
-             "torch": torch.__version__, "model": report}
+             "device_name": torch.cuda.get_device_name() if torch.cuda.is_available() else platform.processor() or "cpu",
+             "torch": torch.__version__, "lightning": L.__version__, "model": report}
 
-    pilot["sweep"] = sweep(model, cfg, device, log)
+    pilot["sweep"] = sweep(model, cfg, log)
     pilot["best"] = sorted(best_per_segment(pilot["sweep"]).values(), key=lambda r: (r["mode"], r["segment_s"]))
     pilot["sim"] = sim_throughput(cfg, synthetic, pc["sim_seconds"])
     log({"sim": pilot["sim"]})
@@ -388,7 +372,7 @@ def main(argv=None) -> int:
         pick = nearest(best_per_segment(pilot["sweep"]), "full", pc["phase2"]["segment_s"])
         if pick:
             batch = max(1, min(pick["batch"], math.ceil(pc["phase2"]["global_batch"] / pc["phase2"]["gpus"])))
-            pilot["e2e"] = end_to_end(model, cfg, device, pick["segment_s"], batch, pc["e2e_minutes"], synthetic, log)
+            pilot["e2e"] = end_to_end(model, cfg, pick["segment_s"], batch, pc["e2e_minutes"], synthetic, log)
             log({"e2e": pilot["e2e"]})
     pilot["estimate"] = estimate(pilot, pc["phase2"], workers)
     pj.write_text(json.dumps(pilot, indent=2))

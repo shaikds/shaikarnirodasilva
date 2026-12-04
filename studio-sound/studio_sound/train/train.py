@@ -1,11 +1,13 @@
-"""Train the cleaner from a config.
+"""Train the cleaner from a config with PyTorch Lightning.
 
     python -m studio_sound.train.train configs/experiments/repro_16k_denoise.yaml
-    torchrun --nproc_per_node 4 -m studio_sound.train.train CONFIG          # DDP
-    python -m studio_sound.train.train configs/experiments/smoke.yaml --synthetic   # CPU smoke test
+    python -m studio_sound.train.train CONFIG train.devices=4          # DDP, Lightning starts the processes
+    torchrun --nproc_per_node 4 -m studio_sound.train.train CONFIG train.devices=4   # also works
+    python -m studio_sound.train.train configs/experiments/smoke.yaml --synthetic     # CPU smoke test
 
-Writes to outputs/<name>/: ckpt_last.pt, ckpt_best.pt, train.jsonl, val.jsonl, result.json,
-and appends a results line to docs/experiments.md (not for --synthetic runs).
+Writes to outputs/<name>/: ckpt_last.ckpt, ckpt_best.ckpt (Lightning checkpoints),
+logs/version_N/metrics.csv, config.yaml, result.json, and appends a results line to docs/experiments.md
+(not for --synthetic runs). Re-running the same command resumes from ckpt_last.ckpt.
 """
 
 from __future__ import annotations
@@ -13,86 +15,57 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
-import math
-import os
 import sys
-import time
+import warnings
 from pathlib import Path
 
-import numpy as np
-import torch
-import torch.distributed as dist
-from torch.utils.data import DataLoader, DistributedSampler
+import lightning as L
+from lightning.pytorch.callbacks import ModelCheckpoint
+from lightning.pytorch.loggers import CSVLogger
+from lightning.pytorch.utilities.rank_zero import rank_zero_only
 
 from studio_sound.config import dump_config, load_config
-from studio_sound.eval.metrics import fwssnr, lsd, multi_mel_snr
-from studio_sound.models.bs_roformer import BSRoFormerCleaner, build_model
-from studio_sound.train.data import SimulatedPairs, fixed_eval_set, worker_init
-from studio_sound.train.losses import RestorationLoss
-from studio_sound.utils import data_root, get_device, seed_everything
+from studio_sound.train.callbacks import PrintMetrics, SpeedMonitor, quiet_lightning
+from studio_sound.train.data import SimulatorDataModule
+from studio_sound.train.module import VAL_METRICS, CleanerModule
 
 ROOT = Path(__file__).resolve().parents[2]
 
-
-# ------------------------------------------------------------------ setup helpers
-
-def ddp_setup():
-    if int(os.environ.get("WORLD_SIZE", "1")) > 1:
-        backend = "nccl" if torch.cuda.is_available() else "gloo"
-        dist.init_process_group(backend)
-        rank, world = dist.get_rank(), dist.get_world_size()
-        local = int(os.environ.get("LOCAL_RANK", 0))
-        if torch.cuda.is_available():
-            torch.cuda.set_device(local)
-        return rank, world, local
-    return 0, 1, 0
+# Our sampler handles resumption (see ResumableSampler); Lightning's generic warning doesn't apply.
+warnings.filterwarnings("ignore", message=".*resuming from a checkpoint that ended before the epoch ended.*")
+quiet_lightning()
 
 
-def param_groups(model: torch.nn.Module, tc: dict) -> list[dict]:
-    """Freeze ``train.freeze`` prefixes; ``train.lr_mult`` {prefix: multiplier} for the rest."""
-    freeze = tuple(tc.get("freeze", []) or [])
-    mults = tc.get("lr_mult", {}) or {}
-    groups: dict[float, list] = {}
-    for name, p in model.named_parameters():
-        if freeze and name.startswith(freeze):
-            p.requires_grad_(False)
-            continue
-        m = next((v for k, v in sorted(mults.items(), key=lambda kv: -len(kv[0])) if name.startswith(k)), 1.0)
-        groups.setdefault(float(m), []).append(p)
-    return [{"params": ps, "lr": tc["lr"] * m, "lr_mult": m} for m, ps in groups.items()]
+def accelerator(cfg: dict) -> str:
+    return {"auto": "auto", "cpu": "cpu", "cuda": "gpu", "gpu": "gpu"}[str(cfg.get("device", "auto")).split(":")[0]]
 
 
-def lr_at(step: int, tc: dict) -> float:
-    """Linear warmup, then cosine down to min_lr_ratio · lr. Returns a factor."""
-    warm, total = tc.get("warmup_steps", 0), tc["steps"]
-    if step < warm:
-        return (step + 1) / warm
-    prog = min(1.0, (step - warm) / max(1, total - warm))
-    floor = tc.get("min_lr_ratio", 0.05)
-    return floor + (1 - floor) * 0.5 * (1 + math.cos(math.pi * prog))
+def precision(cfg: dict, acc: str) -> str:
+    import torch
+    gpu = acc == "gpu" or (acc == "auto" and torch.cuda.is_available())
+    return "bf16-mixed" if cfg["train"].get("precision") == "bf16" and gpu else "32-true"
 
 
-@torch.no_grad()
-def evaluate_pairs(model: BSRoFormerCleaner, pairs, sr: int, device, batch: int = 8, amp=None) -> dict:
-    model.eval()
-    scores = {"fwssnr": [], "multi_mel_snr": [], "lsd": []}
-    for i in range(0, len(pairs), batch):
-        chunk = pairs[i:i + batch]
-        x = torch.from_numpy(np.stack([c[0] for c in chunk])).to(device)
-        with amp() if amp else torch.autocast("cpu", enabled=False):
-            y = model(x).float().cpu().numpy()
-        for (deg, ref), out in zip(chunk, y):
-            scores["fwssnr"].append(fwssnr(out, ref, sr))
-            scores["multi_mel_snr"].append(multi_mel_snr(out, ref, sr))
-            scores["lsd"].append(lsd(out, ref, sr))
-    model.train()
-    return {k: round(float(np.mean(v)), 4) for k, v in scores.items()}
-
-
-def input_baseline(pairs, sr) -> dict:
-    return {"fwssnr": round(float(np.mean([fwssnr(d, r, sr) for d, r in pairs])), 4),
-            "multi_mel_snr": round(float(np.mean([multi_mel_snr(d, r, sr) for d, r in pairs])), 4),
-            "lsd": round(float(np.mean([lsd(d, r, sr) for d, r in pairs])), 4)}
+def build_trainer(cfg: dict, steps: int, callbacks: list, logger=None, **overrides) -> L.Trainer:
+    tc = cfg["train"]
+    acc = accelerator(cfg)
+    devices = tc.get("devices", 1)
+    multi = devices not in (1, "1") or tc.get("num_nodes", 1) > 1
+    val_on = tc.get("val_n", 0) > 0
+    kw = dict(
+        accelerator=acc, devices=devices, num_nodes=tc.get("num_nodes", 1),
+        strategy=tc.get("strategy", "ddp" if multi else "auto"),
+        precision=precision(cfg, acc), max_steps=steps, max_epochs=-1,
+        gradient_clip_val=tc.get("grad_clip", 5.0), accumulate_grad_batches=tc.get("accumulate_grad_batches", 1),
+        val_check_interval=tc.get("val_every", 1000) if val_on else None, check_val_every_n_epoch=None,
+        limit_val_batches=None if val_on else 0, num_sanity_val_steps=0,
+        log_every_n_steps=tc.get("log_every", 50), logger=logger if logger is not None else False,
+        callbacks=callbacks, default_root_dir=cfg["paths"]["outputs"],
+        enable_progress_bar=tc.get("progress_bar", False), enable_model_summary=True,
+        use_distributed_sampler=False, deterministic="warn" if cfg.get("deterministic") else None,
+    )
+    kw.update(overrides)
+    return L.Trainer(**kw)
 
 
 def log_experiment(cfg: dict, metrics: dict, notes: str) -> None:
@@ -103,120 +76,55 @@ def log_experiment(cfg: dict, metrics: dict, notes: str) -> None:
         f.write(line)
 
 
-# ------------------------------------------------------------------ main loop
-
 def train(cfg: dict, synthetic: bool = False, resume: bool = True, max_steps: int | None = None) -> dict:
-    rank, world, local = ddp_setup()
-    is_main = rank == 0
     tc = cfg["train"]
-    device = get_device(cfg.get("device", "auto"))
-    if device.type == "cuda":
-        device = torch.device("cuda", local)
-    seed_everything(cfg["seed"] + rank, cfg.get("deterministic", False))
     out = Path(cfg["paths"]["outputs"])
-    sr = cfg["audio"]["sample_rate"]
-    if is_main:
-        out.mkdir(parents=True, exist_ok=True)
-        (out / "config.yaml").write_text(dump_config(cfg))
-
-    if cfg["model"].get("pretrained"):  # architecture + STFT come from the checkpoint
-        from studio_sound.models.pretrained import build_for_config
-        model, report = build_for_config(cfg["model"])
-        if is_main:
-            print(json.dumps(report, default=str)[:2000])
-    else:
-        model = build_model(cfg["model"], cfg["stft"])
-    model.cfg.grad_checkpointing = bool(tc.get("grad_checkpointing", False))
-    if tc.get("init_from"):  # previous fine-tuning phase (model weights only, fresh optimizer)
-        model.load_state_dict(torch.load(tc["init_from"], map_location="cpu", weights_only=False)["model"])
-        if is_main:
-            print(f"initialised from {tc['init_from']}")
-    model.to(device)
-    groups = param_groups(model, tc)
-    opt = torch.optim.AdamW(groups, lr=tc["lr"], betas=(0.9, 0.99), weight_decay=tc.get("weight_decay", 0.0))
-    loss_fn = RestorationLoss(**tc.get("loss", {})).to(device)
-    use_bf16 = tc.get("precision") == "bf16" and device.type == "cuda"
-    amp = (lambda: torch.autocast("cuda", dtype=torch.bfloat16)) if use_bf16 else None
-
-    step, best = 0, -float("inf")
-    ckpt = out / "ckpt_last.pt"
-    if resume and ckpt.exists():
-        state = torch.load(ckpt, map_location="cpu", weights_only=False)
-        model.load_state_dict(state["model"])
-        opt.load_state_dict(state["opt"])
-        step, best = state["step"], state.get("best", best)
-        if is_main:
-            print(f"resumed from {ckpt} at step {step}")
-    ddp_model = torch.nn.parallel.DistributedDataParallel(model, device_ids=[local] if device.type == "cuda" else None) \
-        if world > 1 else model
-
+    out.mkdir(parents=True, exist_ok=True)
+    L.seed_everything(cfg["seed"], workers=True, verbose=False)
     steps = min(tc["steps"], max_steps or tc["steps"])
-    bs = tc["batch_size"]
-    root = data_root()
-    train_ds = SimulatedPairs(cfg, root, "train", length=steps * bs * world, seed=cfg["seed"],
-                              offset=0, synthetic=synthetic)
-    sampler = DistributedSampler(train_ds, world, rank, shuffle=False) if world > 1 else None
-    remaining = list(range(step * bs * world, len(train_ds)))  # resume: skip examples already seen
-    loader = DataLoader(torch.utils.data.Subset(train_ds, remaining) if sampler is None else train_ds,
-                        batch_size=bs, sampler=sampler, num_workers=tc.get("num_workers", 0),
-                        worker_init_fn=worker_init, pin_memory=device.type == "cuda", drop_last=True,
-                        persistent_workers=tc.get("num_workers", 0) > 0)
 
-    val_pairs, baseline = [], {}
-    if is_main and tc.get("val_n", 0) > 0:
-        val_pairs = fixed_eval_set(cfg, root, "val", tc["val_n"], seed=cfg["seed"] + 10_000, synthetic=synthetic)
-        baseline = input_baseline(val_pairs, sr)
-        print(f"val input baseline: {baseline}")
+    module = CleanerModule(cfg)
+    dm = SimulatorDataModule(cfg, synthetic=synthetic)
+    key = tc.get("val_metric", "fwssnr")
+    callbacks = [
+        SpeedMonitor(tc.get("log_every", 50)),
+        PrintMetrics(tc.get("log_every", 50)),
+        ModelCheckpoint(dirpath=out, filename="ckpt_last", every_n_train_steps=tc.get("ckpt_every", 2000),
+                        save_top_k=1, enable_version_counter=False),
+    ]
+    if tc.get("val_n", 0) > 0:
+        callbacks.append(ModelCheckpoint(dirpath=out, filename="ckpt_best", monitor=f"val/{key}",
+                                         mode=VAL_METRICS[key][1], save_top_k=1, enable_version_counter=False,
+                                         auto_insert_metric_name=False))
+    loggers = [CSVLogger(out, name="logs")]  # logs/version_N/metrics.csv: one folder per (re)start
+    if tc.get("tensorboard", False):
+        from lightning.pytorch.loggers import TensorBoardLogger
+        loggers.append(TensorBoardLogger(out, name="tb", version=""))
+    trainer = build_trainer(cfg, steps, callbacks, loggers)
 
-    model.train()
-    t0, seen = time.time(), 0
-    for deg, tgt in loader:
-        if step >= steps:
-            break
-        deg, tgt = deg.to(device, non_blocking=True), tgt.to(device, non_blocking=True)
-        for g in opt.param_groups:
-            g["lr"] = tc["lr"] * g.get("lr_mult", 1.0) * lr_at(step, tc)
-        with amp() if amp else torch.autocast("cpu", enabled=False):
-            pred = ddp_model(deg)
-        loss, parts = loss_fn(pred.float(), tgt)
-        opt.zero_grad(set_to_none=True)
-        loss.backward()
-        gn = torch.nn.utils.clip_grad_norm_(model.parameters(), tc.get("grad_clip", 5.0))
-        opt.step()
-        step += 1
-        seen += deg.shape[0] * world
-        if is_main and (step % tc.get("log_every", 50) == 0 or step == 1):
-            el = time.time() - t0
-            rec = {"step": step, "loss": round(loss.item(), 5), **parts, "grad_norm": round(float(gn), 3),
-                   "lr": opt.param_groups[0]["lr"], "samples_per_s": round(seen / el, 2)}
-            if device.type == "cuda":
-                rec["peak_mem_gb"] = round(torch.cuda.max_memory_allocated(device) / 2**30, 2)
-            print(json.dumps(rec), flush=True)
-            with open(out / "train.jsonl", "a") as f:
-                f.write(json.dumps(rec) + "\n")
-        if is_main and val_pairs and (step % tc.get("val_every", 1000) == 0 or step == steps):
-            v = evaluate_pairs(model, val_pairs, sr, device, amp=amp)
-            print(f"val step {step}: {v}", flush=True)
-            with open(out / "val.jsonl", "a") as f:
-                f.write(json.dumps({"step": step, **v}) + "\n")
-            key = tc.get("val_metric", "fwssnr")
-            score = v[key] if key != "lsd" else -v[key]
-            if score > best:
-                best = score
-                torch.save({"model": model.state_dict(), "step": step, "val": v, "cfg": cfg}, out / "ckpt_best.pt")
-        if is_main and (step % tc.get("ckpt_every", 2000) == 0 or step == steps):
-            torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "step": step, "best": best, "cfg": cfg},
-                       ckpt)
+    if trainer.is_global_zero:
+        (out / "config.yaml").write_text(dump_config(cfg))
+        if module.load_report:
+            print(json.dumps(module.load_report, default=str)[:2000], flush=True)
+    last = out / "ckpt_last.ckpt"
+    ckpt_path = str(last) if resume and last.exists() else None
+    if ckpt_path and trainer.is_global_zero:
+        print(f"resumed from {last}", flush=True)
 
-    result: dict = {"steps": step, "val_input_baseline": baseline}
-    if is_main and val_pairs:
-        result["val_final"] = evaluate_pairs(model, val_pairs, sr, device, amp=amp)
+    trainer.fit(module, datamodule=dm, ckpt_path=ckpt_path)
+    trainer.save_checkpoint(last, weights_only=False)  # final state (every_n_train_steps may not land on the last step)
+
+    result: dict = {"steps": trainer.global_step, "val_input_baseline": module.input_baseline or {}}
+    if tc.get("val_n", 0) > 0:
+        if module.last_val is None or module.last_val[0] != trainer.global_step:
+            trainer.validate(module, datamodule=dm, verbose=False)
+        result["val_final"] = module.last_val[1]
+        result["val_input_baseline"] = module.input_baseline or {}
+    if trainer.is_global_zero:
         (out / "result.json").write_text(json.dumps(result, indent=2))
-        if not synthetic:
+        if not synthetic and "val_final" in result:
             log_experiment(cfg, {f"val_{k}": v for k, v in result["val_final"].items()},
-                           f"{step} steps; input baseline {baseline}")
-    if world > 1:
-        dist.destroy_process_group()
+                           f"{result['steps']} steps; input baseline {result['val_input_baseline']}")
     return result
 
 
@@ -230,8 +138,11 @@ def main(argv=None) -> int:
     args = p.parse_intermixed_args(argv)
     cfg = load_config(args.config, args.overrides)
     if args.synthetic:
-        cfg["paths"]["outputs"] = str(Path(cfg["paths"]["outputs"]).with_name(Path(cfg["paths"]["outputs"]).name + "_synthetic"))
-    print(json.dumps(train(cfg, args.synthetic, not args.no_resume, args.max_steps)))
+        o = Path(cfg["paths"]["outputs"])
+        cfg["paths"]["outputs"] = str(o.with_name(o.name + "_synthetic"))
+    result = train(cfg, args.synthetic, not args.no_resume, args.max_steps)
+    if rank_zero_only.rank == 0:
+        print(json.dumps(result))
     return 0
 
 
