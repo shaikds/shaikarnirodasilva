@@ -38,3 +38,13 @@ def test_music_filters():
     assert not has_music("Computer_keyboard,Typing")
     assert looks_musical("audioset_piano_0001") and looks_musical("Drum roll")
     assert not looks_musical("car_horn_street") and not looks_musical("dishwasher_kitchen")
+
+
+def test_dns5_sets_are_direct_downloads():
+    from studio_sound.data.download import plan
+    rir, noise = registry.get("dns5_rir"), registry.get("dns5_noise")
+    items, size = plan(rir)
+    assert [i.name for i in items] == ["datasets_fullband.impulse_responses_000.tar.bz2"] and size < 50 * 2**30
+    items, size = plan(noise)
+    assert len(items) == 9 and all(i.url.startswith(registry.DNS5_URL) for i in items)
+    assert size < 50 * 1e9  # Microsoft's script: ~39 GB compressed

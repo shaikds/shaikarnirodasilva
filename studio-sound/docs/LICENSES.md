@@ -26,7 +26,7 @@ The project release is research / non-commercial (CLAUDE.md). Every non-commerci
 | DEMAND (`demand`) | CC BY-SA 3.0 | [link](https://zenodo.org/records/1227121) | yes | high | Used by the DSME reproduction protocol (task 5). 16 environments; no music classes. |
 | WHAM! noise (`wham_noise`) | CC BY-NC 4.0 | [link](http://wham.whisper.ai/) | yes | verify | Urban ambience (cafes, bars, parks), speech removed. 16 kHz zip; a 48 kHz version exists. Download URL is from memory, not confirmed: check it on the WHAM! site before downloading. |
 | FSD50K (`fsd50k`) | CC BY 4.0 (dataset); per clip CC0 / CC BY / CC BY-NC / Sampling+ (recorded per row in the manifest) | [link](https://zenodo.org/records/4060432) | yes | high | Exclude every Music / instrument / singing label (see studio_sound/data/labels.py). Audio comes as split zips; the downloader joins them. |
-| DNS Challenge 5 noise (fullband) (`dns5_noise`) | CC BY 4.0 (data), MIT (code) | [link](https://github.com/microsoft/DNS-Challenge) | yes | verify | Includes AudioSet-derived clips: run the music-label filter on file names. |
+| DNS Challenge 5 noise (fullband) (`dns5_noise`) | CC BY 4.0 (data), MIT (code) | [link](https://github.com/microsoft/DNS-Challenge) | yes | verify | 9 archives, ~39 GB compressed (per Microsoft's download-dns-challenge-5-noise-ir.sh), more unpacked. Includes AudioSet-derived clips: run the music-label filter on file names. |
 
 ## Room impulse responses
 

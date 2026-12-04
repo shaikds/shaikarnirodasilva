@@ -53,6 +53,9 @@ class Dataset:
     extra: dict = field(default_factory=dict)
 
 
+# Direct links listed in microsoft/DNS-Challenge download-dns-challenge-5-noise-ir.sh
+DNS5_URL = "https://dnschallengepublic.blob.core.windows.net/dns5archive/V5_training_dataset"
+
 DATASETS: tuple[Dataset, ...] = (
     # ---- clean targets ----
     Dataset(
@@ -125,11 +128,11 @@ DATASETS: tuple[Dataset, ...] = (
     Dataset(
         "dns5_noise", "DNS Challenge 5 noise (fullband)", NOISE, "CC BY 4.0 (data), MIT (code)",
         "https://github.com/microsoft/DNS-Challenge",
-        (Source("manual", instructions="Use Microsoft's official script: clone github.com/microsoft/DNS-Challenge and "
-                                       "run download-dns-challenge-5-noise-ir.sh with the target set to "
-                                       "$STUDIO_DATA/dns5_noise/raw (noise_fullband, 58 GB: over 50 GB, ask first)."),),
-        size_gb=58.0, verified=False,
-        notes="Includes AudioSet-derived clips: run the music-label filter on file names.",
+        tuple(Source("url", f"{DNS5_URL}/noise_fullband/datasets_fullband.noise_fullband.{part}.tar.bz2")
+              for part in [f"audioset_{i:03d}" for i in range(7)] + ["freesound_000", "freesound_001"]),
+        size_gb=39.0, verified=False,
+        notes="9 archives, ~39 GB compressed (per Microsoft's download-dns-challenge-5-noise-ir.sh), more unpacked. "
+              "Includes AudioSet-derived clips: run the music-label filter on file names.",
     ),
     # ---- room impulse responses ----
     Dataset(
@@ -142,8 +145,7 @@ DATASETS: tuple[Dataset, ...] = (
     Dataset(
         "dns5_rir", "DNS Challenge 5 impulse responses", RIR, "CC BY 4.0 (SLR26 simulated, SLR28 real)",
         "https://github.com/microsoft/DNS-Challenge",
-        (Source("manual", instructions="Same official script as dns5_noise; the impulse_responses part is 5.9 GB. "
-                                       "Target $STUDIO_DATA/dns5_rir/raw."),),
+        (Source("url", f"{DNS5_URL}/datasets_fullband.impulse_responses_000.tar.bz2"),),
         size_gb=5.9, verified=False, notes="Simulated + real RIRs; also the DSME protocol's RIR source.",
     ),
     Dataset(

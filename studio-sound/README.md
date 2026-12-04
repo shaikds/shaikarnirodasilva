@@ -28,16 +28,17 @@ Licenses: [`docs/LICENSES.md`](docs/LICENSES.md), generated from `studio_sound/d
 
 ## Cluster runbook (phase 1)
 
-Run in this order on the cluster; each writes into `docs/` or `outputs/`. Ask the project owner before long jobs.
+Step by step, from logging in to finished training: [`docs/CLUSTER.md`](docs/CLUSTER.md).
+SLURM job files are in `scripts/slurm/` (cluster settings go in `scripts/slurm/env.sh`, copied from `env.example.sh`).
 
-| Step | Command | Time |
+| Step | Command (from the `studio-sound` folder) | Booked time |
 | --- | --- | --- |
-| Data + manifests (task 2) | `bash scripts/cluster_task2.sh` | downloads |
-| Simulated room-IR bank | `python scripts/make_pra_rirs.py --n 3000` | ~1 h CPU |
-| 50 pairs for the listening check (task 3) | `python scripts/export_sim_review.py` → `outputs/sim_review/` | minutes |
-| Recalibrate the note-change checker on real stems (task 4) | `python -m studio_sound.eval.calibrate --n 300` | ~1 h CPU |
-| 16 kHz reproduction (task 5, **long: ask first**) | `bash scripts/run_repro.sh denoise` (then `dereverb`, `both`) | ~1–2 GPU-days each |
-| GPU pilot (task 6) | `bash scripts/gpu_pilot.sh` → `docs/pilot.md` | ~1 h, one 4090 |
+| Data + manifests (task 2) | `bash scripts/cluster_task2.sh` (login node, in tmux) | 1–4 h |
+| 16 kHz reproduction (task 5, **long: ask first**) | `sbatch scripts/slurm/repro.sbatch denoise` (then `dereverb`, `both`) | 24 h each |
+| GPU pilot (task 6) | `sbatch scripts/slurm/pilot.sbatch` → `docs/pilot.md` | 3 h |
+| Simulated room-IR bank | `sbatch scripts/slurm/cpu.sbatch python scripts/make_pra_rirs.py --n 3000 --workers 16` | 2 h |
+| 50 pairs for the listening check (task 3) | `sbatch scripts/slurm/cpu.sbatch python scripts/export_sim_review.py configs/experiments/sim_review.yaml` | 1 h |
+| Recalibrate the note-change checker (task 4) | `sbatch scripts/slurm/cpu.sbatch python -m studio_sound.eval.calibrate --n 300` | 1 h |
 
 ## Training and inference (PyTorch Lightning)
 

@@ -20,3 +20,7 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 .venv/
+
+# cluster
+scripts/slurm/env.sh
+slurm-*.out
