@@ -3,6 +3,9 @@
 Written for a SLURM cluster (`sbatch`, `squeue`). Each step lists how long it takes.
 Replace anything in `<angle brackets>`. If a command fails, send Claude the last 30 lines of its output.
 
+If Claude Code runs on the cluster itself (BGU), give it `docs/CLUSTER_CLAUDE.md`: the same steps with
+BGU details, the order of work and what the owner has approved.
+
 | Part | What | Your time | Waiting |
 | --- | --- | --- | --- |
 | 1 | Connect | 2 min | |
