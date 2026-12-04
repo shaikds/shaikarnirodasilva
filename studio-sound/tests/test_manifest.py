@@ -93,3 +93,28 @@ def test_ir_sets_split_per_file(tmp_path, write_wav):
 def test_missing_raw_dir_is_a_clear_error(tmp_path):
     with pytest.raises(FileNotFoundError, match="download"):
         mf.build(registry.get("mit_ir"), tmp_path, tmp_path / "m")
+
+
+# Names copied from the RawStems zips' file lists (2026-12-04): <Artist|Song>/<Group>/<Sub>/NN_Name.flac
+@pytest.mark.parametrize("label,keep", [
+    ("Rhy/DK/01_Kick.flac", True),
+    ("Rhy/DK/13_OverheadMono.flac", True),
+    ("Rhy/DK/23_KickSample.flac", True),
+    ("Gtr/AG/03_AcousticGtr.flac", True),
+    ("Kbs/PN/10_Piano.flac", True),
+    ("Bass/11_BassDI.flac", True),
+    ("Voc/LV/53_LeadVox_Singer1.flac", False),          # vocals in the Voc group (were kept before)
+    ("Voc/BV/56_BackingVox01_Singer1.flac", False),
+    ("oc/LV/01_Lead.flac", False),                      # folder typos in the dataset
+    ("VocLV/01_Lead.flac", False),
+    ("Rhy/DK/10_DrumsRoom.flac", False),                # room mics glued into one word
+    ("Rhy/DK/12_DrumsRoomMonoFX.flac", False),
+    ("Kbs/PN/PIANO ROOM-AR70-1081.L.flac", False),
+    ("Rhy/DK/07_Ambience.flac", False),
+    ("Rhy/DK/03_KickFX.flac", False),                   # effects
+    ("Misc/35_SynthSFX1.flac", False),
+    ("Rhy/DK/14_DrumsSansamp.flac", False),             # amp simulator / crushed mics
+    ("Rhy/DK/09_DrumsWurstMic.flac", False),
+])
+def test_rawstems_filter_on_real_names(label, keep):
+    assert (mf.rawstems_exclusion(label) == "") == keep

@@ -38,7 +38,7 @@ Done with the automatic part. Next, by hand:
   1. Commit data/manifests/*.csv and push, so the cloud session can see them.
   2. MicIRP: download the 66 WAVs (instructions above) into $STUDIO_DATA/micirp/raw, then
        python -m studio_sound.data.manifest micirp
-  3. RawStems (size unknown, probably over 50 GB): ask the owner first. Then:
+  3. RawStems (187.5 GB, ~220 GB free needed): ask the owner first. Then:
        python -m studio_sound.data.download rawstems --allow-large
        python -m studio_sound.data.download dns5_noise
      and build their manifests:

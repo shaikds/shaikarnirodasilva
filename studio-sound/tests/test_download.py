@@ -2,6 +2,7 @@ import hashlib
 import io
 import tarfile
 import zipfile
+from pathlib import Path
 
 import pytest
 
@@ -122,3 +123,38 @@ def test_manual_only_dataset_prints_instructions(capsys, tmp_path):
     ds = Dataset("m", "M", "clean", "x", "http://x", (Source("manual", instructions="do the thing"),))
     assert dl.download(ds, tmp_path) == []
     assert "do the thing" in capsys.readouterr().out
+
+
+def test_hf_archives_one_at_a_time(tmp_path, monkeypatch):
+    """RawStems-style repo: only the matching zips, extracted and deleted one by one; re-runs skip."""
+    import sys
+    import types
+
+    def make_zip(path, member):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr(member, b"RIFF....")
+
+    fetched = []
+
+    def hf_hub_download(repo, name, repo_type, local_dir):
+        fetched.append(name)
+        p = Path(local_dir) / name
+        make_zip(p, f"Artist|Song{len(fetched)}/Rhy/DK/01_Kick.flac")
+        return str(p)
+
+    class HfApi:
+        def list_repo_files(self, repo, repo_type):
+            return ["README.md", "RawStems_1.zip", "RawStems_2.zip", "msr_test_set.zip"]
+
+    monkeypatch.setitem(sys.modules, "huggingface_hub", types.SimpleNamespace(HfApi=HfApi, hf_hub_download=hf_hub_download))
+    ds = Dataset("rs", "RS", "clean", "x", "u", (Source("hf", "o/rs", repo_type="dataset", files=("RawStems_*.zip",)),),
+                 extra={"hf_archives": True, "delete_archives": True})
+    base = tmp_path / "rs"
+    dl.hf_archives(ds, ds.sources[0], base, quiet=True)
+    assert fetched == ["RawStems_1.zip", "RawStems_2.zip"]          # never the test set
+    assert (base / "raw/Artist|Song1/Rhy/DK/01_Kick.flac").exists()
+    assert (base / "raw/Artist|Song2/Rhy/DK/01_Kick.flac").exists()
+    assert not list((base / "archives").glob("*.zip"))               # deleted after extraction
+    dl.hf_archives(ds, ds.sources[0], base, quiet=True)
+    assert fetched == ["RawStems_1.zip", "RawStems_2.zip"]          # re-run: nothing downloaded again

@@ -94,23 +94,37 @@ def adapt_medley(ds: Dataset, raw: Path, exclude=("distorted electric guitar",))
 
 
 RAWSTEMS_DROP = re.compile(
-    r"(^|[^a-z])(vocal|vocals|vox|voice|choir|backing_?vox|bv|room|rooms|amb|ambience|ambient|"
-    r"distort\w*|dist|overdrive|fuzz|crunch)($|[^a-z])")
+    # whole words: short tokens that would hit inside other words
+    r"(?:^|[^a-z])(voice|choir|bv|amb|dist)(?:$|[^a-z])"
+    # anywhere in a name: RawStems glues words together (LeadVox, DrumsRoomMono, KickFX, DrumsSansamp)
+    r"|(vocal|vox|room|ambien|distort|overdrive|fuzz|crunch|sansamp|wurst|trash|crush)"
+    r"|(s?fx)\d*(?:$|[^a-z])")
+# RawStems' vocal group folder (Voc/LV, Voc/BV, Voc/GRP), including the 'oc' and 'VocLV' folder typos
+RAWSTEMS_VOCAL_GROUP = re.compile(r"^v?oc(lv|bv|grp)?$")
+
+
+def rawstems_exclusion(label: str) -> str:
+    """Reason to drop a RawStems file (empty = keep). ``label`` is the path below the song folder."""
+    low = label.lower().replace(" ", "_").replace("-", "_")
+    if RAWSTEMS_VOCAL_GROUP.match(low.split("/")[0]):
+        return "vocal group"
+    m = RAWSTEMS_DROP.search(low)
+    return f"name matches '{next(g for g in m.groups() if g)}'" if m else ""
 
 
 def adapt_rawstems(ds: Dataset, raw: Path) -> Iterator[Record]:
     """Group by song (first folder below any data/ or audio/ wrapper).
 
-    The RawStems folder layout has not been seen yet (no download in the cloud);
-    check the first rows of the manifest on the cluster and adjust if needed.
+    Layout seen in the zips' file lists (2026-12-04): ``<Artist|Song>/<Group>/<Sub>/NN_Name.flac``,
+    e.g. ``Hollowstate|Gravediggers/Rhy/DK/13_OverheadMono.flac``; groups Rhy, Gtr, Voc, Kbs, Orch,
+    Bass/Bss, Synth, Misc. One file per microphone, drums included.
     """
     for p in audio_files(raw):
         parts = list(p.relative_to(raw).parts)
         while len(parts) > 2 and parts[0].lower() in {"data", "audio", "stems", "rawstems"}:
             parts = parts[1:]
         song, label = parts[0], "/".join(parts[1:])
-        m = RAWSTEMS_DROP.search(label.lower().replace(" ", "_").replace("-", "_"))
-        yield Record(p, song, label=label, excluded=f"name matches '{m.group(2)}'" if m else "")
+        yield Record(p, song, label=label, excluded=rawstems_exclusion(label))
 
 
 def adapt_fsd50k(ds: Dataset, raw: Path) -> Iterator[Record]:

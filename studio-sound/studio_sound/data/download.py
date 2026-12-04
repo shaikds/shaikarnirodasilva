@@ -220,6 +220,30 @@ def safe_extract(archive: Path, out_dir: Path) -> None:
     marker.touch()
 
 
+def hf_archives(ds: Dataset, src: Source, base: Path, quiet: bool = False) -> list[Path]:
+    """HF repos that ship audio as big archives (RawStems: 6 × 31 GB zips). One archive at a time:
+    download, extract into raw/, and with ``extra['delete_archives']`` delete it before the next,
+    so peak disk is the extracted audio plus one archive. Re-runs skip extracted archives."""
+    from huggingface_hub import HfApi, hf_hub_download  # pip install huggingface_hub
+    names = sorted(f for f in HfApi().list_repo_files(src.ref, repo_type=src.repo_type)
+                   if not src.files or any(fnmatch.fnmatch(f, p) for p in src.files))
+    raw = base / "raw"
+    for name in names:
+        if (raw / f".extracted.{Path(name).name}").exists():
+            if not quiet:
+                print(f"[{ds.name}] {name}: already extracted")
+            continue
+        if not quiet:
+            print(f"[{ds.name}] {name}: downloading")
+        archive = Path(hf_hub_download(src.ref, name, repo_type=src.repo_type, local_dir=str(base / "archives")))
+        if not quiet:
+            print(f"[{ds.name}] {name}: extracting")
+        safe_extract(archive, raw)
+        if ds.extra.get("delete_archives"):
+            archive.unlink()
+    return [raw]
+
+
 # ---------------------------------------------------------------- per dataset
 
 def plan(ds: Dataset, fetch_json: Callable[[str], dict] = _fetch_json) -> tuple[list[FileItem], int | None]:
@@ -272,7 +296,9 @@ def download(ds: Dataset, root: Path, dry_run: bool = False, allow_large: bool =
             dest = base / "raw" / p.name.split(".")[0] if ds.extra.get("extract_subdir") else base / "raw"
             safe_extract(p, dest)
     for src in ds.sources:
-        if src.kind == "hf":
+        if src.kind == "hf" and ds.extra.get("hf_archives"):
+            out += hf_archives(ds, src, base, quiet=quiet)
+        elif src.kind == "hf":
             from huggingface_hub import snapshot_download  # pip install huggingface_hub
             path = snapshot_download(src.ref, repo_type=src.repo_type, local_dir=str(base / "raw"),
                                      allow_patterns=list(src.files) or None)

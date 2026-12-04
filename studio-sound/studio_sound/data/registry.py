@@ -71,10 +71,14 @@ DATASETS: tuple[Dataset, ...] = (
         "Annotations: open (see card). Audio: Mixing Secrets multitracks, rights stay with the artists; "
         "free for academic/research use only",
         "https://huggingface.co/datasets/yongyizang/RawStems",
-        (Source("hf", "yongyizang/RawStems", repo_type="dataset"),),
-        size_gb=None, verified=False,
-        notes="Main clean targets, 578 songs / 354 h. Size unknown until checked on the cluster (likely > 50 GB: "
-              "ask before the full download). Drop vocals, room mics, distorted guitar. "
+        (Source("hf", "yongyizang/RawStems", repo_type="dataset", files=("RawStems_*.zip",)),),
+        size_gb=187.5, verified=True,
+        extra={"hf_archives": True, "delete_archives": True},
+        notes="Main clean targets, 578 songs / 354 h. Six zips of ~31 GB (187.5 GB, checked 2026-12-04): over "
+              "the 50 GB limit, ask before the download. Fetched and extracted one zip at a time, each deleted "
+              "after extraction (peak disk ~220 GB). The repo's msr_test_set.zip (26 GB, real-world TEST set) "
+              "is not fetched here. Layout: <Artist|Song>/<Group>/<Sub>/NN_Name.flac, one file per mic (drums "
+              "too). Drop vocals, room mics, FX and distorted tracks. "
               "PUBLISHING WEIGHTS TRAINED ON IT IS AN OPEN DECISION FOR THE PROJECT OWNER.",
     ),
     Dataset(

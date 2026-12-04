@@ -196,7 +196,7 @@ one GPU, 12 CPU cores, 32 GB RAM, 24 h booked (expected 3–12 h).
     When it finishes: `git add docs/pilot.md docs/experiments.md && git commit -m "GPU pilot" && git push`.
 
 22. **The 44.1 kHz simulator ingredients.** The listening pairs, the note-checker
-    recalibration and the real-data pilot need RawStems (size unknown, probably over 50 GB: your
+    recalibration and the real-data pilot need RawStems (187.5 GB in six 31 GB zips: your
     decision) and DNS5 noise (about 39 GB). If you approve, in tmux on the login node:
     ```bash
     source scripts/slurm/env.sh
@@ -206,6 +206,8 @@ one GPU, 12 CPU cores, 32 GB RAM, 24 h booked (expected 3–12 h).
     sbatch scripts/slurm/cpu.sbatch bash -c \
       "python scripts/make_pra_rirs.py --n 3000 --workers 16 && python -m studio_sound.data.manifest pra_rir"
     ```
+    RawStems needs about 220 GB free in `$STUDIO_DATA`: the zips come one at a time and each is deleted
+    after unpacking. Its real-world test set (`msr_test_set.zip`) is not downloaded with it.
     MicIRP (66 phone/mic IRs) is a manual download: put the WAVs in `$STUDIO_DATA/micirp/raw`, then
     `python -m studio_sound.data.manifest micirp`. Without it, add `sim.pools.mic_ir.datasets=[]`
     to the two commands in step 23.
