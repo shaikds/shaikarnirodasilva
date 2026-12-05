@@ -48,12 +48,37 @@ class Record:
     excluded: str = ""  # reason; empty = keep
 
 
-def hash_split(key: str, ratios: tuple[float, float, float] = (0.9, 0.05, 0.05)) -> str:
-    """Deterministic train/val/test assignment from a string key."""
-    u = int(hashlib.sha1(key.encode()).hexdigest()[:12], 16) / 16**12
+def _hash_u(key: str) -> float:
+    return int(hashlib.sha1(key.encode()).hexdigest()[:12], 16) / 16**12
+
+
+def _split_of(u: float, ratios: tuple[float, float, float]) -> str:
     if u < ratios[0]:
         return "train"
     return "val" if u < ratios[0] + ratios[1] else "test"
+
+
+def hash_split(key: str, ratios: tuple[float, float, float] = (0.9, 0.05, 0.05)) -> str:
+    """Deterministic train/val/test assignment from a string key."""
+    return _split_of(_hash_u(key), ratios)
+
+
+def hash_splits(name: str, groups, ratios: tuple[float, float, float] = (0.9, 0.05, 0.05)) -> dict[str, str]:
+    """Split every group by hash, but never leave val or test empty when its ratio is above zero.
+
+    With few groups (DEMAND has 18 environments) the plain hash can put every group in train, and then
+    training stops at start-up because a pool has no test rows. In that case the train groups whose
+    hash lies closest to the val/test boundary move over, in a fixed order, so the result stays
+    deterministic. A dataset whose hash split already fills all three splits is unchanged.
+    """
+    u = {g: _hash_u(f"{name}:{g}") for g in groups}
+    out = {g: _split_of(u[g], ratios) for g in u}
+    for want, ratio in (("val", ratios[1]), ("test", ratios[2])):
+        if ratio > 0 and want not in out.values():
+            donors = sorted((g for g in out if out[g] == "train"), key=lambda g: (-u[g], g))
+            if len(donors) >= 2:  # keep at least one group in train
+                out[donors[0]] = want
+    return out
 
 
 def audio_files(root: Path) -> Iterator[Path]:
@@ -193,9 +218,11 @@ def build(ds: Dataset, root: Path, out_dir: Path) -> dict:
     adapter = ADAPTERS.get(ds.name, adapt_generic)
     ratios = DEFAULT_RATIOS.get(ds.role, (0.9, 0.05, 0.05))
     kept, dropped, errors = [], [], []
-    for r in adapter(ds, raw):
+    records = list(adapter(ds, raw))
+    fallback = hash_splits(ds.name, {r.group for r in records if not r.split}, ratios)
+    for r in records:
         row = {"path": r.path.relative_to(root).as_posix(), "dataset": ds.name, "role": ds.role,
-               "split": r.split or hash_split(f"{ds.name}:{r.group}", ratios),
+               "split": r.split or fallback[r.group],
                "license": r.license or ds.license, "group": r.group, "label": r.label}
         if r.excluded:
             dropped.append({**row, "reason": r.excluded})

@@ -118,3 +118,26 @@ def test_missing_raw_dir_is_a_clear_error(tmp_path):
 ])
 def test_rawstems_filter_on_real_names(label, keep):
     assert (mf.rawstems_exclusion(label) == "") == keep
+
+
+DEMAND_ENVS = ["DKITCHEN", "DLIVING", "DWASHING", "NFIELD", "NPARK", "NRIVER", "OHALLWAY", "OMEETING", "OOFFICE",
+               "PCAFETER", "PRESTO", "PSTATION", "SCAFE", "SPSQUARE", "STRAFFIC", "TBUS", "TCAR", "TMETRO"]
+
+
+def test_hash_splits_never_leave_val_or_test_empty():
+    # The plain hash puts all 18 real DEMAND environments in train (the bug this guards against).
+    assert {mf.hash_split(f"demand:{g}") for g in DEMAND_ENVS} == {"train"}
+    out = mf.hash_splits("demand", DEMAND_ENVS)
+    assert set(out.values()) == {"train", "val", "test"}
+    assert list(out.values()).count("train") == len(DEMAND_ENVS) - 2
+    assert out == mf.hash_splits("demand", reversed(DEMAND_ENVS))  # order-independent, so stable
+
+
+def test_hash_splits_unchanged_when_hash_already_fills_all_splits():
+    groups = [f"g{i}" for i in range(500)]
+    assert mf.hash_splits("x", groups) == {g: mf.hash_split(f"x:{g}") for g in groups}
+
+
+def test_hash_splits_respects_zero_ratios_and_tiny_inputs():
+    assert set(mf.hash_splits("t", ["a", "b", "c"], (0.0, 0.0, 1.0)).values()) == {"test"}
+    assert mf.hash_splits("t", ["only"]) == {"only": mf.hash_split("t:only")}
