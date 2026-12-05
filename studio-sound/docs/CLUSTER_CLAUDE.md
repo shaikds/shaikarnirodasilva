@@ -58,7 +58,7 @@ The code was written and tested in a cloud session. You run it here. If somethin
   - At the end, tell the owner to `scancel` any idle interactive allocation.
 - **Partition and GPUs.** Partition `main` has a 7-day limit. GPUs are RTX 4090 (24 GB). Interactive GPU: `sinteractive --time 0-04:00:00 --gpu rtx_4090:1`.
 - **GPU line in sbatch files.** Don't guess it.
-  - Before the first GPU job, `ls /storage` and read the GPU example the cluster guide keeps there. The CPU example is `/storage/sbatch_cpu.example`.
+  - Before the first GPU job, read `/storage/example.sbatch` and the cluster guide `/storage/ISE_CS_DT_2024ClusterUserGuide.pdf`.
   - The repo's job files say `#SBATCH --gres=gpu:1`. If BGU wants a different form, pass it on the command line, which overrides the `#SBATCH` lines. For example: `sbatch -p main --gres=gpu:rtx_4090:1 scripts/slurm/repro.sbatch denoise`.
   - Write the form that worked under "Found on the cluster" at the end of this file.
 - **Conda.**
@@ -115,9 +115,15 @@ Run `hostname`, `pwd`, `squeue --me`, `df -h ~` and `quota -s` (if `quota` exist
 | DNS5 noise, if approved | About 39 GB |
 
 **Don't put data in home.** On 2026-12-05 the home quota filled up, and `sinteractive` then failed with
-`interactive.sbatch: Disk quota exceeded`. Check `quota -s` first, and keep at least 5 GB free in home.
-Look for project or scratch storage (`df -h`, `ls /storage`). If you can't find a place with room, ask the owner
-where large data should go. Don't put data in the repo folder.
+`interactive.sbatch: Disk quota exceeded`. Home is a shared NFS disk (`/home`, 434 TB). Your personal limit is
+on the server: `df` shows the whole disk, and `quota` shows nothing. Keep home small (code, the environment
+if it fits).
+
+Large data goes in the lab's group storage, `/groups/<lab>_group/` (one NFS share per research group).
+`/storage` is cluster software and examples, and `/archive` is for archives; use neither for data. Find a group
+folder you can write to with `id -Gn` and `for d in /groups/*/; do [ -w "$d" ] && echo "$d"; done`. Ask the owner
+which one to use and whether about 300 GB is OK there. Use a subfolder such as `/groups/<lab>_group/shaikar/studio_data`.
+Don't put data in the repo folder.
 
 ### 3. Python environment (login node, 10–20 min)
 ```bash
@@ -261,6 +267,7 @@ Fill this in as you learn it. These are facts, not secrets: no passwords, tokens
 | Item | Value |
 | --- | --- |
 | GPU line that works in sbatch | |
+| `sinteractive` | Books a node and returns to the login prompt; reach the node with `ssh <node>` |
 | `$STUDIO_DATA` path and free space | |
 | Compute nodes have internet | |
 | Conda module / environment path | |
