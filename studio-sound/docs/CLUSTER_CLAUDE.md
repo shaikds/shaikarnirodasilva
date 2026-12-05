@@ -1,6 +1,6 @@
 # Instructions for Claude Code on the BGU cluster
 
-You are Claude Code running on the BGU Slurm cluster for the project owner (cluster user `shaikar`).
+You are Claude Code running on the BGU Slurm cluster for the project owner.
 Your job: **the cluster half of phase 1**. You set up the environment, download the data, build the
 manifests, run the three 16 kHz reproduction trainings and the GPU pilot, then write down and push the
 results. Stop at the phase 1 gate.
@@ -51,7 +51,7 @@ The code was written and tested in a cloud session. You run it here. If somethin
 
 ## BGU cluster facts
 
-- **Login node.** Login is `slurm.bgu.ac.il`, and its prompt looks like `[shaikar@slurm-login-0X ~]$`. It is for light commands only: git, editing files, `sbatch`, `squeue`, `tail`, `conda create` and `pip install`. Run Python, pytest, training, unpacking and manifest builds as jobs (`sbatch`, or `srun` for a few minutes).
+- **Login node.** Login is `slurm.bgu.ac.il`, and its prompt looks like `[<user>@slurm-login-0X ~]$`. It is for light commands only: git, editing files, `sbatch`, `squeue`, `tail`, `conda create` and `pip install`. Run Python, pytest, training, unpacking and manifest builds as jobs (`sbatch`, or `srun` for a few minutes).
 - **Where you run.** Run `hostname`.
   - On the login node, run inside `tmux`, so you survive a dropped connection.
   - On an `sinteractive` node, check its time limit with `squeue --me`. Anything long must still be an `sbatch` job, so it survives when the allocation ends.
@@ -122,7 +122,7 @@ if it fits).
 Large data goes in the lab's group storage, `/groups/<lab>_group/` (one NFS share per research group).
 `/storage` is cluster software and examples, and `/archive` is for archives; use neither for data. Find a group
 folder you can write to with `id -Gn` and `for d in /groups/*/; do [ -w "$d" ] && echo "$d"; done`. Ask the owner
-which one to use and whether about 300 GB is OK there. Use a subfolder such as `/groups/<lab>_group/shaikar/studio_data`.
+which one to use and whether about 300 GB is OK there. Use a subfolder such as `/groups/<lab>_group/$USER/studio_data`.
 Don't put data in the repo folder.
 
 ### 3. Python environment (login node, 10–20 min)
