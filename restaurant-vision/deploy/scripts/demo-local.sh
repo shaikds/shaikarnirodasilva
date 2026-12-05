@@ -118,7 +118,7 @@ pair_code=$(printf '%s\n' "$seed_out" | awk 'index($0, "Site Tel Aviv ") == 1 { 
 
 say "Starting the cloud on :$CLOUD_PORT"
 start cloud 34 "$VENV/bin/uvicorn" rv_cloud.main:app --host 127.0.0.1 --port "$CLOUD_PORT" \
-  --no-access-log --log-level "${LOG_LEVEL,,}"
+  --no-access-log --log-level "$(printf %s "$LOG_LEVEL" | tr "[:upper:]" "[:lower:]")"
 wait_http "http://127.0.0.1:$CLOUD_PORT/healthz" "the cloud"
 
 say "Starting the simulated edge on :$EDGE_PORT ($SCENARIO at speed $SPEED, pairing code $pair_code)"

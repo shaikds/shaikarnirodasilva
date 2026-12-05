@@ -9,6 +9,8 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [react(), mswWorkerPlugin()],
     server: {
+      // RV_DEV_HOST=0.0.0.0 exposes the dev server on the LAN (e.g. to open the waiter app on a phone).
+      host: process.env.RV_DEV_HOST || undefined,
       port: 5173,
       strictPort: true,
       // Same-origin API in dev: /api (REST + WebSocket) goes to the cloud backend.
