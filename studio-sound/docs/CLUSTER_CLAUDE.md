@@ -114,7 +114,10 @@ Run `hostname`, `pwd`, `squeue --me`, `df -h ~` and `quota -s` (if `quota` exist
 | RawStems, if approved | About 220 GB at peak, about 190 GB after |
 | DNS5 noise, if approved | About 39 GB |
 
-If home has the space, use `~/studio_data`. Otherwise, look for project or scratch storage (`df -h`, `ls /storage`). If you can't find a place with room, ask the owner where large data should go. Don't put data in the repo folder.
+**Don't put data in home.** On 2026-12-05 the home quota filled up, and `sinteractive` then failed with
+`interactive.sbatch: Disk quota exceeded`. Check `quota -s` first, and keep at least 5 GB free in home.
+Look for project or scratch storage (`df -h`, `ls /storage`). If you can't find a place with room, ask the owner
+where large data should go. Don't put data in the repo folder.
 
 ### 3. Python environment (login node, 10–20 min)
 ```bash
@@ -124,6 +127,9 @@ source activate studio
 cd <repo>/studio-sound && pip install -e ".[dev,download]"
 ```
 If home is small (under about 15 GB free), create the environment on big storage with `-p <big storage>/envs/studio` and activate it by that path.
+Keep the package caches out of home too. Before `conda create`, run
+`conda config --add pkgs_dirs <big storage>/conda_pkgs` and `export PIP_CACHE_DIR=<big storage>/pip_cache`.
+Afterwards, run `conda clean -a -y`.
 
 ### 4. `scripts/slurm/env.sh`
 This file is never committed. Write it from `env.example.sh`, adapted to BGU:
