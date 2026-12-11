@@ -158,3 +158,44 @@ def test_hf_archives_one_at_a_time(tmp_path, monkeypatch):
     assert not list((base / "archives").glob("*.zip"))               # deleted after extraction
     dl.hf_archives(ds, ds.sources[0], base, quiet=True)
     assert fetched == ["RawStems_1.zip", "RawStems_2.zip"]          # re-run: nothing downloaded again
+
+
+def test_parallel_download_with_resume(http_dir, tmp_path, monkeypatch):
+    monkeypatch.setattr(dl, "PAR_CHUNK", 1000)
+    srv, url = http_dir
+    data = bytes(range(256)) * 400                     # 102,400 bytes -> 103 chunks
+    (srv / "f.bin").write_bytes(data)
+    dest = tmp_path / "out" / "f.bin"
+    dest.parent.mkdir()
+    # left by an earlier single-stream run: first 5,500 bytes
+    (dest.parent / "f.bin.part").write_bytes(data[:5500])
+    dl.http_download(f"{url}/f.bin", dest, None, _md5(data), quiet=True, connections=4)  # size found by HEAD
+    assert dest.read_bytes() == data
+    assert not list(dest.parent.glob("f.bin.part*"))
+
+
+def test_parallel_download_resumes_from_sidecar(http_dir, tmp_path, monkeypatch):
+    monkeypatch.setattr(dl, "PAR_CHUNK", 1000)
+    srv, url = http_dir
+    data = bytes(range(256)) * 400
+    (srv / "f.bin").write_bytes(data)
+    dest = tmp_path / "f.bin"
+    part = tmp_path / "f.bin.part"
+    buf = bytearray(len(data))
+    buf[0:3000] = data[0:3000]                         # chunks 0-2 downloaded
+    part.write_bytes(bytes(buf))
+    (tmp_path / "f.bin.part.done").write_text("[0, 1, 2]")
+    calls = []
+    real = dl._fetch_range
+    monkeypatch.setattr(dl, "_fetch_range", lambda u, fd, a, b, tries=6: (calls.append(a), real(u, fd, a, b, tries))[1])
+    dl.http_download(f"{url}/f.bin", dest, len(data), _md5(data), quiet=True, connections=3)
+    assert dest.read_bytes() == data
+    assert 0 not in calls and 2000 not in calls and 3000 in calls
+
+
+def test_parallel_download_bad_checksum_keeps_error(http_dir, tmp_path, monkeypatch):
+    monkeypatch.setattr(dl, "PAR_CHUNK", 1000)
+    srv, url = http_dir
+    (srv / "f.bin").write_bytes(b"x" * 5000)
+    with pytest.raises(ValueError, match="mismatch"):
+        dl.http_download(f"{url}/f.bin", tmp_path / "f.bin", 5000, _md5(b"y"), quiet=True, connections=2)

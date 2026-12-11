@@ -83,8 +83,7 @@ def evaluate(pred_dir: Path, ref_dir: Path | None = None, input_dir: Path | None
         basis = load(inputs[key], sr)[0] if key in inputs else ref
         if basis is not None:
             s = compare(basis, pred, sr)
-            row.update(chroma_drift=round(s.chroma_drift, 4), onset_drift=round(s.onset_drift, 4),
-                       lag_ms=round(s.lag_ms, 2), note_flags="|".join(s.flags(thr)))
+            row.update(note_score=round(s.score(thr), 3), lag_ms=round(s.lag_ms, 2), note_flags="|".join(s.flags(thr)))
         rows.append(row)
 
     summary: dict = {"n_clips": len(rows), "pred": str(pred_dir), "ref": str(ref_dir) if ref_dir else None,

@@ -17,15 +17,23 @@ class _RangeHandler(http.server.SimpleHTTPRequestHandler):
         rng = self.headers.get("Range")
         path = Path(self.translate_path(self.path))
         if not rng or not path.is_file():
+            if self.command == "HEAD" and path.is_file():
+                self.send_response(200)
+                self.send_header("Content-Length", str(path.stat().st_size))
+                self.send_header("Accept-Ranges", "bytes")
+                self.end_headers()
+                return None
             return super().send_head()
         data = path.read_bytes()
-        start = int(rng.split("=")[1].split("-")[0])
+        first, _, last = rng.split("=")[1].partition("-")
+        start = int(first)
+        end = min(int(last), len(data) - 1) if last else len(data) - 1
         self.send_response(206)
-        self.send_header("Content-Length", str(len(data) - start))
-        self.send_header("Content-Range", f"bytes {start}-{len(data) - 1}/{len(data)}")
+        self.send_header("Content-Length", str(end - start + 1))
+        self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
         self.end_headers()
         import io
-        return io.BytesIO(data[start:])
+        return io.BytesIO(data[start:end + 1])
 
 
 @pytest.fixture

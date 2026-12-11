@@ -101,9 +101,11 @@ DATASETS: tuple[Dataset, ...] = (
         size_gb=12.5, verified=False, phase1=False, notes="Separately recorded strings and winds, ~1 h.",
     ),
     Dataset(
-        "spheres", "Spheres", CLEAN, "Unknown: check the paper's release", "https://arxiv.org/abs/2511.21247",
-        (Source("manual", instructions="Follow the release link in the Spheres paper."),),
-        verified=False, phase1=False, notes="Orchestra close mics, solos, room measurements.",
+        "spheres", "Spheres", CLEAN, "CC BY-SA 4.0", "https://zenodo.org/records/17347681",
+        (Source("zenodo", "17347681", files=("*Multichannel.zip", "*RIRs.zip")),),
+        size_gb=25.3, verified=True, phase1=False,
+        notes="Orchestra close mics and solos (Multichannel 25.25 GB) + room measurements (RIRs 0.02 GB). Open on Zenodo "
+              "(checked 2026-12-11), not manual. Skipped: ClapsAndSweeps 18.56 GB, StereoMix 2.8 GB (ensemble mixes, not stems).",
     ),
     # ---- noise ----
     Dataset(

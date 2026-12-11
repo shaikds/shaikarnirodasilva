@@ -27,8 +27,11 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import threading
+import time
 import urllib.request
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -40,6 +43,8 @@ from studio_sound.utils import data_root
 LARGE_LIMIT_BYTES = 50 * GB
 ARCHIVE_SUFFIXES = (".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz")
 CHUNK = 1 << 20
+PAR_CHUNK = 32 << 20     # parallel download: bytes per range request
+CONNECTIONS = int(os.environ.get("STUDIO_DL_CONNECTIONS", 8))  # parallel download: connections per file
 
 
 class DownloadRefused(RuntimeError):
@@ -139,8 +144,101 @@ def verify_checksum(path: Path, checksum: str) -> None:
         raise ValueError(f"{path.name}: {algo} mismatch (got {h.hexdigest()}, want {want})")
 
 
-def http_download(url: str, dest: Path, size: int | None = None, checksum: str = "", quiet: bool = False) -> Path:
-    """Download ``url`` to ``dest`` with resume (``dest.part`` + HTTP Range)."""
+def probe(url: str) -> tuple[int | None, bool]:
+    """(size in bytes, server honours Range requests), from a 1-byte Range request; (None, False) if unknown.
+
+    Not HEAD / Accept-Ranges: some servers (the DNS5 Azure host) support Range but never advertise it.
+    """
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "studio-sound-downloader", "Range": "bytes=0-0"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            if r.status == 206:
+                total = r.headers.get("Content-Range", "").rpartition("/")[2]
+                return (int(total) if total.isdigit() else None), True
+            n = r.headers.get("Content-Length")
+            return (int(n) if n else None), False
+    except Exception:
+        return None, False
+
+
+def _fetch_range(url: str, fd: int, a: int, b: int, tries: int = 6) -> None:
+    """Write bytes [a, b] of ``url`` at offset ``a`` of ``fd``; retries continue where they stopped."""
+    pos, last = a, None
+    for attempt in range(tries):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "studio-sound-downloader",
+                                                       "Range": f"bytes={pos}-{b}"})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                if r.status != 206:
+                    raise IOError(f"server ignored Range (status {r.status})")
+                while pos <= b:
+                    block = r.read(min(CHUNK, b - pos + 1))
+                    if not block:
+                        raise IOError("connection closed early")
+                    os.pwrite(fd, block, pos)
+                    pos += len(block)
+                return
+        except (OSError, IOError) as e:
+            last = e
+            time.sleep(min(2 ** attempt, 20))
+    raise IOError(f"range {a}-{b}: {last}")
+
+
+def _parallel_download(url: str, part: Path, size: int, connections: int, quiet: bool) -> None:
+    """Fill ``part`` with ``size`` bytes using several Range requests at once.
+
+    Many servers cap each connection (the DNS5 host gives ~0.35 MB/s per connection from the cluster), so N
+    connections are about N times faster. Finished chunks are recorded in ``part.done`` (JSON list) so an
+    interrupted run resumes. A ``part`` left by the single-stream downloader counts as done up to its length.
+    """
+    done_file = part.with_name(part.name + ".done")
+    n = -(-size // PAR_CHUNK)
+    if done_file.exists() and part.exists():
+        done = set(json.loads(done_file.read_text()))
+    else:
+        have = part.stat().st_size if part.exists() else 0
+        done = set(range(min(have, size) // PAR_CHUNK))  # whole chunks already on disk
+    fd = os.open(part, os.O_RDWR | os.O_CREAT)
+    try:
+        os.ftruncate(fd, size)
+        lock = threading.Lock()
+        t0, start_done = time.time(), len(done)
+
+        def save():
+            tmp = done_file.with_name(done_file.name + ".tmp")
+            tmp.write_text(json.dumps(sorted(done)))
+            tmp.replace(done_file)
+
+        save()
+
+        def work(i: int) -> None:
+            a = i * PAR_CHUNK
+            _fetch_range(url, fd, a, min(a + PAR_CHUNK, size) - 1)
+            with lock:
+                done.add(i)
+                save()
+                if not quiet:
+                    mb = (len(done) - start_done) * PAR_CHUNK / 1e6 / max(time.time() - t0, 1e-9)
+                    print(f"\r  {part.name[:-5]}: {len(done) * PAR_CHUNK / GB:6.2f} / {size / GB:.2f} GB "
+                          f"({mb:.1f} MB/s)", end="", file=sys.stderr)
+
+        todo = [i for i in range(n) if i not in done]
+        with ThreadPoolExecutor(max_workers=max(1, connections)) as ex:
+            for f in [ex.submit(work, i) for i in todo]:
+                f.result()
+        if not quiet and todo:
+            print(file=sys.stderr)
+    finally:
+        os.close(fd)
+    done_file.unlink(missing_ok=True)
+
+
+def http_download(url: str, dest: Path, size: int | None = None, checksum: str = "", quiet: bool = False,
+                  connections: int = CONNECTIONS) -> Path:
+    """Download ``url`` to ``dest`` with resume (``dest.part`` + HTTP Range).
+
+    With ``connections`` > 1 and a server that accepts Range requests, large files are fetched in parallel chunks.
+    """
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists():
         if size is None or dest.stat().st_size == size:
@@ -148,6 +246,18 @@ def http_download(url: str, dest: Path, size: int | None = None, checksum: str =
             return dest
         dest.unlink()
     part = dest.with_name(dest.name + ".part")
+    resuming_parallel = part.with_name(part.name + ".done").exists()
+    if (connections > 1 or resuming_parallel) and (size is None or size >= 2 * PAR_CHUNK):
+        real, ranges = probe(url)
+        if size is None:
+            size = real
+        if ranges and size and size >= 2 * PAR_CHUNK and (real is None or real == size):
+            _parallel_download(url, part, size, connections, quiet)
+            verify_checksum(part, checksum)
+            part.rename(dest)
+            return dest
+        if resuming_parallel:
+            raise IOError(f"{dest.name}: server no longer accepts Range requests; delete {part.name} and retry")
     have = part.stat().st_size if part.exists() else 0
     if size is not None and have > size:
         part.unlink()

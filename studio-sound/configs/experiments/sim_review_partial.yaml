@@ -1,0 +1,9 @@
+# PROVISIONAL (phase 1 tasks 3-4 before the downloads finish): same as sim_review.yaml but without
+# dns5_noise (not downloaded yet). RawStems is used as far as it is unpacked. Rerun with sim_review.yaml
+# once RawStems and DNS5 noise are complete.
+defaults: [sim_review.yaml]
+
+name: sim_review_partial
+sim:
+  pools:
+    noise: {datasets: [demand, fsd50k]}   # WHAM! left out: ~43% of its files contain music (AST tagger check)

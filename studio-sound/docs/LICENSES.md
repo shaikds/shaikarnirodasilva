@@ -17,7 +17,7 @@ The project release is research / non-commercial (CLAUDE.md). Every non-commerci
 | MoisesDB (`moisesdb`) | Moises research license (non-commercial) | [link](https://github.com/moises-ai/moises-db) | later | verify | Extra clean targets; stems may contain effects: filter. |
 | GuitarSet (`guitarset`) | CC BY 4.0 | [link](https://zenodo.org/records/3371780) | later | verify | Solo acoustic guitar, ~3 h. |
 | URMP (`urmp`) | Research use (no explicit license found) | [link](https://labsites.rochester.edu/air/projects/URMP.html) | later | verify | Separately recorded strings and winds, ~1 h. |
-| Spheres (`spheres`) | Unknown: check the paper's release | [link](https://arxiv.org/abs/2511.21247) | later | verify | Orchestra close mics, solos, room measurements. |
+| Spheres (`spheres`) | CC BY-SA 4.0 | [link](https://zenodo.org/records/17347681) | later | high | Orchestra close mics and solos (Multichannel 25.25 GB) + room measurements (RIRs 0.02 GB). Open on Zenodo (checked 2026-12-11), not manual. Skipped: ClapsAndSweeps 18.56 GB, StereoMix 2.8 GB (ensemble mixes, not stems). |
 
 ## Noise
 

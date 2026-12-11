@@ -4,9 +4,10 @@
     python -m studio_sound.eval.calibrate --config configs/experiments/sim_review.yaml --n 300   # real stems (cluster)
 
 Faithful pairs: input = lightly degraded clip, output = its clean original (same notes).
-Thresholds = 99th percentile of faithful scores × margin. Then altered pairs (one
-region pitch-shifted, moved or deleted, or the whole clip shifted) check that the
-thresholds catch real note changes; the detection rate per alteration is reported.
+Each evidence score gets a scale (the 2nd-highest faithful value; the lag scale is fixed at 6 ms), the clip score is
+the largest scaled evidence, and the threshold is the 99th percentile of the faithful clip scores x margin. Then
+altered pairs (one region pitch-shifted, moved, deleted or with an added note, or the whole clip shifted) check that
+real note changes are caught; the detection rate per alteration is reported.
 Writes configs/eval/note_check.yaml.
 """
 
@@ -22,7 +23,7 @@ import numpy as np
 import yaml
 
 from studio_sound.config import load_config
-from studio_sound.eval.notecheck import THRESHOLD_FILE, NoteScores, compare
+from studio_sound.eval.notecheck import DEFAULT_THRESHOLDS, FEATURES, THRESHOLD_FILE, NoteScores, compare
 from studio_sound.sim import dsp
 from studio_sound.sim.pools import build_pools
 from studio_sound.sim.simulator import DamageSimulator
@@ -83,6 +84,12 @@ def alter(x: np.ndarray, sr: int, kind: str, rng) -> np.ndarray:
     elif kind == "delete":  # one region muted
         s, e = _active_region(x, sr, rng, float(rng.uniform(0.4, 1.0)))
         y[s:e] *= 1 - _fade(e - s, sr)
+    elif kind == "add":  # an extra note: a copy of one region 3-7 semitones up, 6 dB quieter
+        import torch
+        import torchaudio.functional as AF
+        s, e = _active_region(x, sr, rng, float(rng.uniform(0.5, 1.0)))
+        extra = AF.pitch_shift(torch.from_numpy(x[s:e].copy()), sr, int(rng.choice([3, 4, 5, 7]))).numpy()
+        y[s:e] += 0.5 * extra[: e - s] * _fade(e - s, sr)
     elif kind == "shift":  # whole clip 30-60 ms late
         d = int(rng.uniform(0.03, 0.06) * sr)
         y = np.concatenate([np.zeros(d, x.dtype), x[:-d]])
@@ -91,7 +98,7 @@ def alter(x: np.ndarray, sr: int, kind: str, rng) -> np.ndarray:
     return y.astype(np.float32)
 
 
-def calibrate(cfg: dict, n: int, synthetic: bool, margin: float = 1.25, seed: int = 0, quiet=False) -> dict:
+def calibrate(cfg: dict, n: int, synthetic: bool, margin: float = 1.0, seed: int = 0, quiet=False) -> dict:
     cfg = copy.deepcopy(cfg)
     _merge(cfg["sim"], LIGHT)
     cfg["sim"]["output"]["target_level"] = "canonical"
@@ -99,7 +106,7 @@ def calibrate(cfg: dict, n: int, synthetic: bool, margin: float = 1.25, seed: in
     sr = cfg["audio"]["sample_rate"]
     rng = np.random.default_rng(seed)
     faithful: list[NoteScores] = []
-    altered: dict[str, list[NoteScores]] = {k: [] for k in ("pitch", "move", "delete", "shift")}
+    altered: dict[str, list[NoteScores]] = {k: [] for k in ("pitch", "move", "delete", "add", "shift")}
     for i in range(n):
         ex = sim.sample(i)
         faithful.append(compare(ex["degraded"], ex["target"], sr))
@@ -108,10 +115,15 @@ def calibrate(cfg: dict, n: int, synthetic: bool, margin: float = 1.25, seed: in
         if not quiet and (i + 1) % 25 == 0:
             print(f"  {i + 1}/{n}", file=sys.stderr)
 
-    fa = {k: np.array([getattr(s, k) for s in faithful]) for k in ("chroma_drift", "onset_drift")}
-    lag = np.abs([s.lag_ms for s in faithful])
-    thr = {k: round(float(np.percentile(v, 99) * margin), 4) for k, v in fa.items()}
-    thr["abs_lag_ms"] = round(max(20.0, float(np.percentile(lag, 99) * margin)), 2)
+    raw = {"lag": np.array([s.lag_ms for s in faithful]),
+           **{k: np.array([getattr(s, k) for s in faithful]) for k in FEATURES[1:]}}
+    scales = dict(DEFAULT_THRESHOLDS["scales"])
+    for k in FEATURES[1:]:  # 2nd-highest faithful value (the highest if there are very few pairs)
+        v = np.sort(raw[k])
+        scales[k] = round(float(v[-2] if len(v) >= 20 else v[-1]) or scales[k], 4)
+    thr = {"score": 1.0, "scales": scales}
+    scores = np.array([s.score(thr) for s in faithful])
+    thr["score"] = round(float(np.percentile(scores, 99) * margin), 3)
     detect = {k: round(float(np.mean([bool(s.flags(thr)) for s in v])), 3) for k, v in altered.items() if v}
     false_flags = round(float(np.mean([bool(s.flags(thr)) for s in faithful])), 4)
     report = {
@@ -120,7 +132,7 @@ def calibrate(cfg: dict, n: int, synthetic: bool, margin: float = 1.25, seed: in
             "date": dt.date.today().isoformat(), "source": "synthetic" if synthetic else "real stems",
             "n_pairs": n, "margin_over_p99": margin, "faithful_false_flag_rate": false_flags,
             "detection_rate": detect,
-            "faithful_p99": {k: round(float(np.percentile(v, 99)), 4) for k, v in fa.items()},
+            "faithful_p99": {k: round(float(np.percentile(v, 99)), 4) for k, v in raw.items()},
         },
     }
     return report

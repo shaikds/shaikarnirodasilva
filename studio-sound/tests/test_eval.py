@@ -80,8 +80,23 @@ def test_harness_without_reference(pairs, tmp_path):
     assert "mean_fwssnr" not in s and "note_flagged" in s
 
 
+DEFAULTS = load_thresholds(Path("/nonexistent/note_check.yaml"))  # built-in values: tests must not move when recalibrated
+
+
+def _drums(rng, seconds, sr):
+    """Unpitched hits (decaying noise bursts, two timbres) on an uneven grid."""
+    x = np.zeros(int(seconds * sr), np.float32)
+    for t in np.arange(0.2, seconds - 0.4, 0.3) + rng.uniform(-0.02, 0.02, int((seconds - 0.6) / 0.3) + 1)[:len(np.arange(0.2, seconds - 0.4, 0.3))]:
+        n = int(0.15 * sr)
+        env = np.exp(-np.arange(n) / (0.03 * sr))
+        hit = env * rng.standard_normal(n) * (1.0 if rng.random() < 0.5 else 0.5)
+        i = int(t * sr)
+        x[i:i + n] += hit[: len(x) - i].astype(np.float32)
+    return 0.3 * x / (np.abs(x).max() + 1e-9)
+
+
 def test_note_checker_flags_changed_notes():
-    thr = load_thresholds()
+    thr = DEFAULTS
     rng = np.random.default_rng(3)
     x = synth.instrument(rng, 8.0, SR)
     assert not compare(x, x, SR).flags(thr)
@@ -89,12 +104,68 @@ def test_note_checker_flags_changed_notes():
         assert compare(x, alter(x, SR, kind, np.random.default_rng(1)), SR).flags(thr), kind
 
 
-def test_note_checker_tolerates_noise():
-    thr = load_thresholds()
+def test_note_checker_flags_timing_and_names_the_cause():
+    thr = DEFAULTS
+    x = synth.instrument(np.random.default_rng(3), 8.0, SR)
+    late = np.concatenate([np.zeros(int(0.04 * SR), np.float32), x[: -int(0.04 * SR)]])
+    assert "timing" in compare(x, late, SR).flags(thr)
+
+
+def test_note_checker_flags_deleted_note():
+    thr = DEFAULTS
+    x = synth.instrument(np.random.default_rng(5), 8.0, SR)
+    hits = sum(bool(compare(x, alter(x, SR, "delete", np.random.default_rng(i)), SR).flags(thr)) for i in range(6))
+    assert hits >= 4, hits  # most deletions are caught (quiet ones can slip through, see docstring)
+
+
+def test_note_checker_works_on_drums():
+    thr = DEFAULTS
+    rng = np.random.default_rng(7)
+    x = _drums(rng, 8.0, SR)
+    assert not compare(x, x, SR).flags(thr)
+    assert not compare(x + 0.003 * rng.standard_normal(len(x)).astype(np.float32), x, SR).flags(thr)  # noise only
+    assert compare(x, alter(x, SR, "shift", np.random.default_rng(1)), SR).flags(thr)
+    assert compare(x, alter(x, SR, "move", np.random.default_rng(1)), SR).flags(thr)
+
+
+def test_note_checker_tolerates_noise_and_filtering():
+    thr = DEFAULTS
     rng = np.random.default_rng(4)
     x = synth.instrument(rng, 8.0, SR)
     noisy = x + 0.05 * np.std(x) / 0.1 * synth.colored_noise(rng, len(x), -3)  # ~26 dB SNR
     assert not compare(noisy, x, SR).flags(thr)
+    from scipy import signal as sg
+    b, a = sg.butter(2, 3000 / (SR / 2))  # bandwidth-limited phone mic: same notes, different tone
+    assert not compare(sg.lfilter(b, a, x).astype(np.float32), x, SR).flags(thr)
+    assert not compare(0.2 * x, x, SR).flags(thr)  # level change only
+
+
+def test_note_checker_edge_cases():
+    thr = DEFAULTS
+    x = synth.instrument(np.random.default_rng(3), 3.0, SR)
+    z = np.zeros_like(x)
+    for a, b in [(z, x), (x, z), (x[:1000], x[:1000]), (x, x[: len(x) // 2])]:  # silent / tiny / mismatched length
+        s = compare(a, b, SR)
+        assert np.isfinite(s.score(thr))
+    assert compare(z, z, SR).flags(thr) == []
+    assert compare(x, x, 16000).score(thr) >= 0  # any sample rate
+
+
+def test_load_thresholds_reads_scales(tmp_path):
+    f = tmp_path / "t.yaml"
+    f.write_text("thresholds:\n  score: 2.5\n  scales: {rAd: 0.5}\n")
+    thr = load_thresholds(f)
+    assert thr["score"] == 2.5 and thr["scales"]["rAd"] == 0.5 and thr["scales"]["lag"] == 6.0
+    assert load_thresholds(tmp_path / "missing.yaml")["score"] > 0
+
+
+def test_calibrate_synthetic_smoke(tmp_path):
+    from studio_sound.eval.calibrate import calibrate
+    cfg = load_config(ROOT / "configs/experiments/sim_review.yaml", ["audio.segment_seconds=4.0"])
+    rep = calibrate(cfg, 25, synthetic=True, quiet=True)
+    assert rep["thresholds"]["score"] > 0 and set(rep["thresholds"]["scales"]) >= {"lag", "rAd", "tex"}
+    assert set(rep["calibration"]["detection_rate"]) == {"pitch", "move", "delete", "add", "shift"}
+    assert rep["calibration"]["faithful_false_flag_rate"] <= 0.1
 
 
 def test_cli_entry(pairs, tmp_path):
