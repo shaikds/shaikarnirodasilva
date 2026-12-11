@@ -252,7 +252,18 @@ ADAPTERS: dict[str, Callable[[Dataset, Path], Iterable[Record]]] = {
 
 # ---------------------------------------------------------------- build
 
-def build(ds: Dataset, root: Path, out_dir: Path) -> dict:
+MUSIC_THRESHOLD = 0.3  # AST music score (rule of thumb, not a probability) at or above which a noise file is dropped
+
+
+def load_music_scores(path: Path) -> dict[str, float]:
+    """``<name>.music.csv`` written by scripts/tag_music.py: path (relative to the data root), music_score, top_label."""
+    if not path.exists():
+        return {}
+    with open(path, newline="") as f:
+        return {r["path"]: float(r["music_score"]) for r in csv.DictReader(f)}
+
+
+def build(ds: Dataset, root: Path, out_dir: Path, music_threshold: float = MUSIC_THRESHOLD) -> dict:
     raw = root / ds.name / "raw"
     if not raw.is_dir():
         raise FileNotFoundError(f"{raw} does not exist; download {ds.name} first")
@@ -260,6 +271,11 @@ def build(ds: Dataset, root: Path, out_dir: Path) -> dict:
     ratios = DEFAULT_RATIOS.get(ds.role, (0.9, 0.05, 0.05))
     kept, dropped, errors = [], [], []
     records = list(adapter(ds, raw))
+    scores = load_music_scores(out_dir / f"{ds.name}.music.csv") if ds.role == "noise" else {}
+    for r in records:  # an audio tagger finds the music that file names and labels miss (WHAM!, DNS5)
+        s = scores.get(r.path.relative_to(root).as_posix())
+        if s is not None and s >= music_threshold and not r.excluded:
+            r.excluded = f"music tagged ({s:.2f})"
     fallback = hash_splits(ds.name, {r.group for r in records if not r.split}, ratios)
     for r in records:
         row = {"path": MIX_SEP.join(q.relative_to(root).as_posix() for q in (r.mix or (r.path,))), "dataset": ds.name,

@@ -169,3 +169,17 @@ def test_hash_splits_unchanged_when_hash_already_fills_all_splits():
 def test_hash_splits_respects_zero_ratios_and_tiny_inputs():
     assert set(mf.hash_splits("t", ["a", "b", "c"], (0.0, 0.0, 1.0)).values()) == {"test"}
     assert mf.hash_splits("t", ["only"]) == {"only": mf.hash_split("t:only")}
+
+
+def test_noise_files_tagged_as_music_are_dropped(tmp_path, write_wav):
+    for n in ("a", "b", "c"):
+        write_wav(tmp_path / f"wham_noise/raw/wham_noise/tr/{n}.wav")
+    m = tmp_path / "m"
+    m.mkdir()
+    (m / "wham_noise.music.csv").write_text("path,music_score,top_label\n"
+                                             "wham_noise/raw/wham_noise/tr/a.wav,0.05,Speech\n"
+                                             "wham_noise/raw/wham_noise/tr/b.wav,0.62,Guitar\n")
+    mf.build(registry.get("wham_noise"), tmp_path, m)
+    kept = [r["path"].rsplit("/", 1)[-1] for r in _read(m / "wham_noise.csv")]
+    assert sorted(kept) == ["a.wav", "c.wav"]          # c has no score: kept
+    assert _read(m / "wham_noise.excluded.csv")[0]["reason"].startswith("music tagged")
