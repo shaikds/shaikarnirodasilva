@@ -43,3 +43,7 @@ def get_device(prefer: str = "auto") -> torch.device:
 def data_root(default: str | os.PathLike = "data") -> Path:
     """Dataset root: ``$STUDIO_DATA`` if set, else ``default`` (relative to cwd)."""
     return Path(os.environ.get("STUDIO_DATA", default)).expanduser()
+
+
+# Separator between the files of a multi-file manifest row (a drum kit). Not "|": RawStems song folders contain it.
+MIX_SEP = "\t"

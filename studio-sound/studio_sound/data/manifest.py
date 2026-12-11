@@ -30,7 +30,7 @@ import soundfile as sf
 from studio_sound.data import registry
 from studio_sound.data.labels import has_music, looks_musical
 from studio_sound.data.registry import Dataset
-from studio_sound.utils import data_root
+from studio_sound.utils import MIX_SEP, data_root
 
 AUDIO_EXT = {".wav", ".flac", ".mp3", ".ogg", ".aif", ".aiff"}
 COLUMNS = ["path", "dataset", "role", "split", "duration", "sample_rate", "channels", "license", "group", "label"]
@@ -181,7 +181,7 @@ def adapt_rawstems(ds: Dataset, raw: Path) -> Iterator[Record]:
     Layout seen in the zips' file lists (2026-12-04): ``<Artist|Song>/<Group>/<Sub>/NN_Name.flac``,
     e.g. ``Hollowstate|Gravediggers/Rhy/DK/13_OverheadMono.flac``; groups Rhy, Gtr, Voc, Kbs, Orch,
     Bass/Bss, Synth, Misc. One file per microphone, drums included: a song's kit microphones are summed into one
-    ``Rhy/DK/KIT`` record whose path column lists the files joined by '|'.
+    ``Rhy/DK/KIT`` record whose path column lists the files joined by a tab (MIX_SEP).
     """
     records: list[Record] = []
     for p in audio_files(raw):
@@ -262,7 +262,7 @@ def build(ds: Dataset, root: Path, out_dir: Path) -> dict:
     records = list(adapter(ds, raw))
     fallback = hash_splits(ds.name, {r.group for r in records if not r.split}, ratios)
     for r in records:
-        row = {"path": "|".join(q.relative_to(root).as_posix() for q in (r.mix or (r.path,))), "dataset": ds.name,
+        row = {"path": MIX_SEP.join(q.relative_to(root).as_posix() for q in (r.mix or (r.path,))), "dataset": ds.name,
                "role": ds.role,
                "split": r.split or fallback[r.group],
                "license": r.license or ds.license, "group": r.group, "label": r.label}

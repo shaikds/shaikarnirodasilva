@@ -17,6 +17,7 @@ import soundfile as sf
 
 from studio_sound.sim import synth
 from studio_sound.sim.dsp import resample
+from studio_sound.utils import MIX_SEP
 
 
 class Pool(Protocol):
@@ -47,7 +48,7 @@ def read_manifests(manifest_dir: Path, datasets: list[str], splits: list[str], d
         with open(path, newline="") as f:
             for r in csv.DictReader(f):
                 if r["split"] in splits:
-                    first, *more = [data_root / q for q in r["path"].split("|")]
+                    first, *more = [data_root / q for q in r["path"].split(MIX_SEP)]
                     entries.append(Entry(first, float(r["duration"]), int(r["sample_rate"]),
                                          r["dataset"], r.get("label", ""), tuple(more)))
     if not entries:

@@ -129,14 +129,14 @@ def test_drum_mics_are_summed_into_one_kit(tmp_path, write_wav):
     raw = tmp_path / "rawstems/raw"
     for name in ["01_Kick", "02_SnareUp", "03_SnareDown", "04_Tom1", "05_Overheads", "08_Loop1", "09_KickSample",
                  "10_DrumsRoom"]:
-        write_wav(raw / f"SongA/Rhy/DK/{name}.flac")
-    write_wav(raw / "SongA/Rhy/PERC/01_Tambourine.flac")
-    write_wav(raw / "SongA/Bss/01_Bass.flac")
+        write_wav(raw / f"Artist|SongA/Rhy/DK/{name}.flac")
+    write_wav(raw / "Artist|SongA/Rhy/PERC/01_Tambourine.flac")
+    write_wav(raw / "Artist|SongA/Bss/01_Bass.flac")
     write_wav(raw / "SongB/Rhy/DK/01_Kick.flac")   # a song with one mic only stays single-file
     mf.build(registry.get("rawstems"), tmp_path, tmp_path / "m")
     kept = {r["label"]: r for r in _read(tmp_path / "m/rawstems.csv")}
     kit = kept["Rhy/DK/KIT"]
-    members = sorted(m.rsplit("/", 1)[-1] for m in kit["path"].split("|"))
+    members = sorted(m.rsplit("/", 1)[-1] for m in kit["path"].split("\t"))
     assert members == ["01_Kick.flac", "02_SnareUp.flac", "03_SnareDown.flac", "04_Tom1.flac", "05_Overheads.flac"]
     # loops, samples and percussion stay separate; the room mic stays out
     assert {"Rhy/DK/08_Loop1.flac", "Rhy/DK/09_KickSample.flac", "Rhy/PERC/01_Tambourine.flac",
