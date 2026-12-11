@@ -17,7 +17,7 @@ This file is the source of truth if they disagree.
 
 | Topic | Decision |
 | --- | --- |
-| Task | Universal solo-instrument restoration. No vocals, no distorted electric guitar in v1 |
+| Task | Universal solo-instrument restoration. **Instruments only, no vocals for now** (owner decision 2026-12-11; docs/questions.md row 22). In scope: drums, acoustic and electric guitar (distorted included), bass, other instruments |
 | Fixes | Background noise, room reverb, mic coloration, AGC pumping, clipping, codec artifacts, lost high frequencies |
 | Out of scope | Mixing/mastering, separating other music (backing tracks), real-time, on-device, stereo |
 | Fidelity | Hard rule: never change notes, timing, dynamics or the player's timbre. Generate only what was lost |
@@ -71,7 +71,7 @@ Applied on the fly, in physical recording order, all ranges configurable, fully 
 
 1. **Source:** clean dry stem, 10 s excerpts with activity (skip silence), random gain/loudness.
 2. **Room:** convolve with an RIR. Real (e.g. MIT IR survey) + simulated (DNS5 set, pyroomacoustics). Distance from close to far.
-3. **Noise:** DNS5 noise, WHAM!, DEMAND, FSD50K, across a wide SNR range. **Exclude every music/instrument/singing class**, or the model learns to delete instruments.
+3. **Noise:** DNS5 noise, DEMAND, FSD50K, across a wide SNR range (WHAM! is evaluation-only: 43% of its files contain music). **Exclude every music/instrument/singing class**, or the model learns to delete instruments.
 4. **Microphone:** convolve with device IRs (MicIRP, 66 devices) + random low/high shelves and band limits.
 5. **Phone DSP:** AGC/compressor, clipping, phone noise-suppression artifacts, resampling, AAC/Opus at several bitrates (via ffmpeg).
 
@@ -83,9 +83,9 @@ Each stage must be switchable on/off (needed for the "simulator with vs. without
 
 | Dataset | Use | Notes |
 | --- | --- | --- |
-| RawStems (HF: `yongyizang/RawStems`) | Main clean targets, 578 songs / 354 h | Drop vocals, room mics, distorted guitar. Filter noisy/bleeding stems with a quality scorer |
+| RawStems (HF: `yongyizang/RawStems`) | Main clean targets, 578 songs / 354 h | Drop vocals, room mics, effects, distorted drum buses (distorted guitar and bass are kept). A song's drum mics are summed into one kit. Filter noisy/bleeding stems with a quality scorer |
 | MoisesDB, GuitarSet, URMP, Spheres | Extra clean targets | MoisesDB stems may contain effects: filter |
-| Medley-solos-DB (Zenodo 3464194) | 16 kHz reproduction run | Remove distorted electric guitar |
+| Medley-solos-DB (Zenodo 3464194) | 16 kHz reproduction run | Remove distorted electric guitar (phase 1 reproduction protocol only) |
 | Noise / RIR / mic IR sets above | Simulator ingredients | Record each license |
 | CCF-AATC 2026 Track 1, Solos, MSR Challenge blind set | Real-world **testing only**, never training | CCF-AATC is 16 kHz with timing offsets: align first |
 

@@ -78,7 +78,7 @@ Version 1 is one excellent path: a single solo instrument, uploaded, cleaned and
 | Area | Version 1 | Later |
 | --- | --- | --- |
 | Input | Video (MP4, MOV) or audio (WAV, MP3, M4A), up to 10 minutes (proposed) | Longer files, batch upload |
-| Instruments | Any single instrument, except singing and distorted electric guitar | Singing voice; distorted guitar |
+| Instruments | Any single instrument, except singing (owner decision 2026-12-11: distorted electric guitar and drums are in scope) | Singing voice |
 | What it fixes | Noise, room echo, mic coloring, volume swings, clipping, compression, lost highs | Removing a backing track or other players |
 | Output | Original video with the new sound, plus a 48 kHz mono WAV | Stereo, MP3 export, loudness presets for social platforms |
 | Quality engine | Cleaner + GAN polisher | Optional "maximum quality" mode with the diffusion polisher |
