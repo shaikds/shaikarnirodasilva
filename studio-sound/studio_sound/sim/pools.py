@@ -35,6 +35,7 @@ class Entry:
     sample_rate: int
     dataset: str = ""
     label: str = ""
+    extra: tuple[Path, ...] = ()  # more files summed with ``path`` (a drum kit's microphones)
 
 
 def read_manifests(manifest_dir: Path, datasets: list[str], splits: list[str], data_root: Path) -> list[Entry]:
@@ -46,8 +47,9 @@ def read_manifests(manifest_dir: Path, datasets: list[str], splits: list[str], d
         with open(path, newline="") as f:
             for r in csv.DictReader(f):
                 if r["split"] in splits:
-                    entries.append(Entry(data_root / r["path"], float(r["duration"]), int(r["sample_rate"]),
-                                         r["dataset"], r.get("label", "")))
+                    first, *more = [data_root / q for q in r["path"].split("|")]
+                    entries.append(Entry(first, float(r["duration"]), int(r["sample_rate"]),
+                                         r["dataset"], r.get("label", ""), tuple(more)))
     if not entries:
         raise ValueError(f"no rows for {datasets} in splits {splits}")
     return entries
@@ -62,6 +64,23 @@ def load_mono(path: Path, sr: int, start_s: float = 0.0, seconds: float | None =
     return resample(x.mean(axis=1), fsr, sr)
 
 
+def load_entry(e: Entry, sr: int, start_s: float = 0.0, seconds: float | None = None) -> np.ndarray:
+    """Mono audio of a pool entry; a multi-file entry (drum kit) is the sum of its files.
+
+    Each added file is flipped if it is anti-correlated with the sum so far (a snare-bottom mic is often recorded
+    in opposite polarity and would otherwise cancel the snare-top mic).
+    """
+    x = load_mono(e.path, sr, start_s, seconds, e.sample_rate)
+    if not e.extra:
+        return x
+    for q in e.extra:
+        y = load_mono(q, sr, start_s, seconds, e.sample_rate)
+        n = min(len(x), len(y))
+        x, y = x[:n], y[:n]
+        x = x + (y if float(np.dot(x, y)) >= 0 else -y)
+    return x
+
+
 class ManifestPool:
     def __init__(self, name: str, entries: list[Entry], sr: int):
         self.name, self.entries, self.sr = name, entries, sr
@@ -74,12 +93,12 @@ class ManifestPool:
     def item(self, rng, seconds=None, weight_by_duration: bool = True):
         e = self.entries[rng.choice(len(self.entries), p=self.p if weight_by_duration else None)]
         if seconds is None or e.duration <= seconds:
-            x = load_mono(e.path, self.sr, file_sr=e.sample_rate)
+            x = load_entry(e, self.sr)
             start = 0.0
         else:
             start = float(rng.uniform(0, e.duration - seconds))
-            x = load_mono(e.path, self.sr, start, seconds, e.sample_rate)
-        return x, {"file": str(e.path.name), "dataset": e.dataset, "label": e.label, "start": round(start, 3)}
+            x = load_entry(e, self.sr, start, seconds)
+        return x, {"file": str(e.path.name) + (f"+{len(e.extra)}" if e.extra else ""), "dataset": e.dataset, "label": e.label, "start": round(start, 3)}
 
 
 class SyntheticPool:

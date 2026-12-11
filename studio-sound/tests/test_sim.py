@@ -183,3 +183,22 @@ def test_export_review_script(tmp_path):
     assert len(rows) == 3 and "source_level_dbfs" in rows[0]
     info = sf.info(str(tmp_path / "000_degraded.wav"))
     assert info.samplerate == SR and info.channels == 1
+
+
+def test_kit_entry_sums_files_and_fixes_polarity(tmp_path):
+    import numpy as np
+    import soundfile as sf
+    from studio_sound.sim.pools import Entry, load_entry
+    sr = 16000
+    t = np.arange(sr) / sr
+    top = (0.3 * np.sin(2 * np.pi * 200 * t)).astype("float32")
+    sf.write(tmp_path / "top.wav", top, sr)
+    sf.write(tmp_path / "bottom.wav", -top, sr)                     # same snare, opposite polarity
+    sf.write(tmp_path / "kick.wav", (0.2 * np.sin(2 * np.pi * 60 * t)).astype("float32"), sr)
+    e = Entry(tmp_path / "top.wav", 1.0, sr, "rawstems", "Rhy/DK/KIT", (tmp_path / "bottom.wav", tmp_path / "kick.wav"))
+    x = load_entry(e, sr)
+    assert np.abs(x).max() > 0.55            # top + flipped bottom add up (0.6 + kick), they do not cancel
+    part = load_entry(e, sr, 0.25, 0.5)
+    assert len(part) == sr // 2
+    single = load_entry(Entry(tmp_path / "top.wav", 1.0, sr), sr)
+    assert np.allclose(single, top, atol=1e-4)

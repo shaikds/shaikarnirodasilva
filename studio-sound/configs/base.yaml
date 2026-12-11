@@ -27,7 +27,7 @@ sim:
   preroll_seconds: 1.0          # extra source audio before the excerpt, so reverb tails exist at t=0
   pools:                        # manifests in data/manifests/ (built on the cluster)
     source: {datasets: [rawstems]}
-    noise: {datasets: [dns5_noise, wham_noise, demand, fsd50k]}
+    noise: {datasets: [dns5_noise, demand, fsd50k]}   # WHAM! removed 2026-12-11: ~43% of its files contain music (use it for evaluation only)
     rir: {datasets: [mit_ir, dns5_rir, pra_rir], simulated_fraction: 0.0}   # >0: also simulate rooms on the fly
     mic_ir: {datasets: [micirp]}
   source:

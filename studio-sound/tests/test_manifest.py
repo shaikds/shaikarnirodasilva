@@ -65,9 +65,11 @@ def test_rawstems_groups_by_song_and_drops_vocals(tmp_path, write_wav):
         write_wav(raw / rel)
     mf.build(registry.get("rawstems"), tmp_path, tmp_path / "m")
     kept = _read(tmp_path / "m/rawstems.csv")
-    assert sorted(r["label"] for r in kept) == ["Bass/bass_di.flac", "Guitar/Acoustic/gtr1.flac"]
+    # distorted electric guitar is in scope since 2026-12-11: kept
+    assert sorted(r["label"] for r in kept) == ["Bass/bass_di.flac", "Guitar/Acoustic/gtr1.flac",
+                                                  "Guitar/Electric/dist_gtr.flac"]
     assert {r["group"] for r in kept} == {"SongA", "SongB"}
-    assert len(_read(tmp_path / "m/rawstems.excluded.csv")) == 3
+    assert len(_read(tmp_path / "m/rawstems.excluded.csv")) == 2
 
 
 def test_group_never_straddles_splits(tmp_path, write_wav):
@@ -113,11 +115,37 @@ def test_missing_raw_dir_is_a_clear_error(tmp_path):
     ("Rhy/DK/07_Ambience.flac", False),
     ("Rhy/DK/03_KickFX.flac", False),                   # effects
     ("Misc/35_SynthSFX1.flac", False),
-    ("Rhy/DK/14_DrumsSansamp.flac", False),             # amp simulator / crushed mics
+    ("Gtr/EG/05_DistGtr.flac", True),                   # distorted instruments are in scope
+    ("Gtr/EG/06_Overdrive_Lead.flac", True),
+    ("Bass/12_BassFuzz.flac", True),
+    ("Rhy/DK/14_DrumsSansamp.flac", False),             # distorted drum buses stay out
     ("Rhy/DK/09_DrumsWurstMic.flac", False),
 ])
 def test_rawstems_filter_on_real_names(label, keep):
     assert (mf.rawstems_exclusion(label) == "") == keep
+
+
+def test_drum_mics_are_summed_into_one_kit(tmp_path, write_wav):
+    raw = tmp_path / "rawstems/raw"
+    for name in ["01_Kick", "02_SnareUp", "03_SnareDown", "04_Tom1", "05_Overheads", "08_Loop1", "09_KickSample",
+                 "10_DrumsRoom"]:
+        write_wav(raw / f"SongA/Rhy/DK/{name}.flac")
+    write_wav(raw / "SongA/Rhy/PERC/01_Tambourine.flac")
+    write_wav(raw / "SongA/Bss/01_Bass.flac")
+    write_wav(raw / "SongB/Rhy/DK/01_Kick.flac")   # a song with one mic only stays single-file
+    mf.build(registry.get("rawstems"), tmp_path, tmp_path / "m")
+    kept = {r["label"]: r for r in _read(tmp_path / "m/rawstems.csv")}
+    kit = kept["Rhy/DK/KIT"]
+    members = sorted(m.rsplit("/", 1)[-1] for m in kit["path"].split("|"))
+    assert members == ["01_Kick.flac", "02_SnareUp.flac", "03_SnareDown.flac", "04_Tom1.flac", "05_Overheads.flac"]
+    # loops, samples and percussion stay separate; the room mic stays out
+    assert {"Rhy/DK/08_Loop1.flac", "Rhy/DK/09_KickSample.flac", "Rhy/PERC/01_Tambourine.flac",
+            "Bss/01_Bass.flac"} <= set(kept)
+    assert not any(l.endswith("10_DrumsRoom.flac") for l in kept)
+    assert [r["label"] for r in kept.values() if r["group"] == "SongB"] == ["Rhy/DK/01_Kick.flac"]  # lone kick kept
+    excl = {r["label"]: r["reason"] for r in _read(tmp_path / "m/rawstems.excluded.csv")}
+    assert excl["Rhy/DK/02_SnareUp.flac"] == "summed into drum kit"
+    assert float(kit["duration"]) > 0 and int(kit["sample_rate"]) > 0
 
 
 DEMAND_ENVS = ["DKITCHEN", "DLIVING", "DWASHING", "NFIELD", "NPARK", "NRIVER", "OHALLWAY", "OMEETING", "OOFFICE",

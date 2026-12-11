@@ -46,6 +46,7 @@ class Record:
     split: str | None = None
     license: str | None = None
     excluded: str = ""  # reason; empty = keep
+    mix: tuple[Path, ...] = ()  # several files summed into one source (a drum kit); ``path`` is the first of them
 
 
 def _hash_u(key: str) -> float:
@@ -120,12 +121,21 @@ def adapt_medley(ds: Dataset, raw: Path, exclude=("distorted electric guitar",))
 
 RAWSTEMS_DROP = re.compile(
     # whole words: short tokens that would hit inside other words
-    r"(?:^|[^a-z])(voice|choir|bv|amb|dist)(?:$|[^a-z])"
-    # anywhere in a name: RawStems glues words together (LeadVox, DrumsRoomMono, KickFX, DrumsSansamp)
-    r"|(vocal|vox|room|ambien|distort|overdrive|fuzz|crunch|sansamp|wurst|trash|crush)"
+    r"(?:^|[^a-z])(voice|choir|bv|amb)(?:$|[^a-z])"
+    # anywhere in a name: RawStems glues words together (LeadVox, DrumsRoomMono, KickFX)
+    r"|(vocal|vox|room|ambien|wurst|trash|crush)"
     r"|(s?fx)\d*(?:$|[^a-z])")
+# Distorted instruments are in scope since 2026-12-11 (guitar, bass...). Only distorted/amp-simulated *drum* stems stay
+# out: they are effect buses, not something a phone would record.
+RAWSTEMS_DRUM_EFFECT = re.compile(r"(?:^|[^a-z])dist(?:$|[^a-z])|distort|overdrive|fuzz|crunch|sansamp")
 # RawStems' vocal group folder (Voc/LV, Voc/BV, Voc/GRP), including the 'oc' and 'VocLV' folder typos
 RAWSTEMS_VOCAL_GROUP = re.compile(r"^v?oc(lv|bv|grp)?$")
+# Drum kit: the microphones of one song's Rhy/DK folder are summed into one source (a phone hears the whole kit).
+# Loops/fills are already whole-kit mixes and samples/triggers/percussion are not kit microphones: they stay separate.
+KIT_FOLDER = "rhy/dk/"
+KIT_MIC = re.compile(r"kick|snare|tom|hihat|hi_hat|hh\d*$|overhead|cymbal|ride|crash|floor|drums")
+KIT_NOT_MIC = re.compile(r"loop|fill|sample|trig|clap|click|metronome|perc|shaker|tamb|bell|conga|bongo")
+KIT_MIN_MICS = 2
 
 
 def rawstems_exclusion(label: str) -> str:
@@ -134,7 +144,35 @@ def rawstems_exclusion(label: str) -> str:
     if RAWSTEMS_VOCAL_GROUP.match(low.split("/")[0]):
         return "vocal group"
     m = RAWSTEMS_DROP.search(low)
-    return f"name matches '{next(g for g in m.groups() if g)}'" if m else ""
+    if m:
+        return f"name matches '{next(g for g in m.groups() if g)}'"
+    if low.startswith("rhy/") and RAWSTEMS_DRUM_EFFECT.search(low):
+        return "distorted drum effect"
+    return ""
+
+
+def is_kit_mic(label: str) -> bool:
+    low = label.lower().replace(" ", "_").replace("-", "_")
+    name = re.sub(r"^\d+_", "", low.rsplit("/", 1)[-1].rsplit(".", 1)[0])
+    return low.startswith(KIT_FOLDER) and bool(KIT_MIC.search(name)) and not KIT_NOT_MIC.search(name)
+
+
+def group_drum_kits(records: list[Record]) -> list[Record]:
+    """Replace each song's kept drum-microphone stems by one summed 'kit' record (needs >= 2 microphones)."""
+    by_song: dict[str, list[Record]] = {}
+    for r in records:
+        if not r.excluded and is_kit_mic(r.label):
+            by_song.setdefault(r.group, []).append(r)
+    kits = []
+    for song, mics in by_song.items():
+        if len(mics) < KIT_MIN_MICS:
+            continue
+        for r in mics:
+            r.excluded = "summed into drum kit"
+        paths = tuple(sorted(r.path for r in mics))
+        kits.append(Record(paths[0], song, label="Rhy/DK/KIT",
+                           license=mics[0].license, mix=paths))
+    return records + kits
 
 
 def adapt_rawstems(ds: Dataset, raw: Path) -> Iterator[Record]:
@@ -142,14 +180,17 @@ def adapt_rawstems(ds: Dataset, raw: Path) -> Iterator[Record]:
 
     Layout seen in the zips' file lists (2026-12-04): ``<Artist|Song>/<Group>/<Sub>/NN_Name.flac``,
     e.g. ``Hollowstate|Gravediggers/Rhy/DK/13_OverheadMono.flac``; groups Rhy, Gtr, Voc, Kbs, Orch,
-    Bass/Bss, Synth, Misc. One file per microphone, drums included.
+    Bass/Bss, Synth, Misc. One file per microphone, drums included: a song's kit microphones are summed into one
+    ``Rhy/DK/KIT`` record whose path column lists the files joined by '|'.
     """
+    records: list[Record] = []
     for p in audio_files(raw):
         parts = list(p.relative_to(raw).parts)
         while len(parts) > 2 and parts[0].lower() in {"data", "audio", "stems", "rawstems"}:
             parts = parts[1:]
         song, label = parts[0], "/".join(parts[1:])
-        yield Record(p, song, label=label, excluded=rawstems_exclusion(label))
+        records.append(Record(p, song, label=label, excluded=rawstems_exclusion(label)))
+    yield from group_drum_kits(records)
 
 
 def adapt_fsd50k(ds: Dataset, raw: Path) -> Iterator[Record]:
@@ -221,18 +262,22 @@ def build(ds: Dataset, root: Path, out_dir: Path) -> dict:
     records = list(adapter(ds, raw))
     fallback = hash_splits(ds.name, {r.group for r in records if not r.split}, ratios)
     for r in records:
-        row = {"path": r.path.relative_to(root).as_posix(), "dataset": ds.name, "role": ds.role,
+        row = {"path": "|".join(q.relative_to(root).as_posix() for q in (r.mix or (r.path,))), "dataset": ds.name,
+               "role": ds.role,
                "split": r.split or fallback[r.group],
                "license": r.license or ds.license, "group": r.group, "label": r.label}
         if r.excluded:
             dropped.append({**row, "reason": r.excluded})
             continue
         try:
-            i = sf.info(str(r.path))
+            infos = [sf.info(str(q)) for q in (r.mix or (r.path,))]
+            if len({i.samplerate for i in infos}) > 1:
+                raise ValueError("members have different sample rates")
         except Exception as e:  # unreadable file: report, don't crash the whole build
             errors.append(f"{row['path']}: {e}")
             continue
-        row.update(duration=round(i.frames / i.samplerate, 4), sample_rate=i.samplerate, channels=i.channels)
+        row.update(duration=round(min(i.frames / i.samplerate for i in infos), 4), sample_rate=infos[0].samplerate,
+                   channels=max(i.channels for i in infos))
         kept.append(row)
     out_dir.mkdir(parents=True, exist_ok=True)
     _write(out_dir / f"{ds.name}.csv", kept, COLUMNS)
