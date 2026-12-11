@@ -82,11 +82,51 @@ def load_entry(e: Entry, sr: int, start_s: float = 0.0, seconds: float | None = 
     return x
 
 
+def instrument_group(e: Entry) -> str:
+    """Instrument family of a source entry, from its RawStems label (``Rhy/DK/KIT``, ``Gtr/EG/..``): drums,
+    percussion, guitar_acoustic, guitar_electric, bass, keys, synth, orch, misc."""
+    if e.dataset == "guitarset":
+        return "guitar_acoustic"
+    p = e.label.split("/")
+    if e.label.startswith("Rhy/DK"):
+        return "drums"
+    if p[0] == "Rhy":
+        return "percussion"
+    if e.label.startswith("Gtr/AG"):
+        return "guitar_acoustic"
+    if p[0] == "Gtr":
+        return "guitar_electric"
+    if p[0] in ("Bass", "Bss"):
+        return "bass"
+    if p[0] == "Kbs":
+        return "keys"
+    return p[0].lower()
+
+
 class ManifestPool:
-    def __init__(self, name: str, entries: list[Entry], sr: int):
+    """Draws one file. By default longer files are picked more often (uniform over time).
+
+    ``balance`` = ``{"by": "instrument" | "dataset", "weights": {group: weight}}`` picks a group first (listed
+    weights; unlisted groups 1.0; 0 = never) and a file inside it by duration, so a few big groups (electric
+    guitar is 40% of RawStems' hours) don't dominate.
+    """
+
+    def __init__(self, name: str, entries: list[Entry], sr: int, balance: dict | None = None):
         self.name, self.entries, self.sr = name, entries, sr
-        w = np.array([e.duration for e in entries], np.float64)
-        self.p = w / w.sum()  # longer files picked more often: uniform over time
+        d = np.array([e.duration for e in entries], np.float64)
+        if not balance:
+            self.p = d / d.sum()
+            return
+        by = balance.get("by", "instrument")
+        keys = [instrument_group(e) if by == "instrument" else e.dataset for e in entries]
+        weights = balance.get("weights", {})
+        gw = {g: float(weights.get(g, 1.0)) for g in set(keys)}
+        gd = {g: sum(di for di, k in zip(d, keys) if k == g) for g in gw}
+        w = np.array([gw[k] / gd[k] * di for k, di in zip(keys, d)], np.float64)
+        if w.sum() <= 0:
+            raise ValueError(f"balance weights for {name} leave nothing to sample")
+        self.p = w / w.sum()
+        self.group_share = {g: round(sum(p for p, k in zip(self.p, keys) if k == g), 4) for g in gw}
 
     def __len__(self):
         return len(self.entries)
@@ -212,7 +252,8 @@ def build_pools(cfg: dict, data_root: Path, split: str, synthetic: bool = False)
         spec = pc.get(key) or {}
         pools, weights = [], []
         if spec.get("datasets"):
-            pools.append(ManifestPool(key, read_manifests(manifests, spec["datasets"], [split], data_root), sr))
+            pools.append(ManifestPool(key, read_manifests(manifests, spec["datasets"], [split], data_root), sr,
+                                      spec.get("balance")))
             weights.append(1.0 - spec.get("simulated_fraction", 0.0))
         if key == "rir" and spec.get("simulated_fraction", 0.0) > 0:
             pools.append(PraRirPool(sr))

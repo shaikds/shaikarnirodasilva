@@ -202,3 +202,40 @@ def test_kit_entry_sums_files_and_fixes_polarity(tmp_path):
     assert len(part) == sr // 2
     single = load_entry(Entry(tmp_path / "top.wav", 1.0, sr), sr)
     assert np.allclose(single, top, atol=1e-4)
+
+
+def test_balanced_source_pool_gives_each_family_its_share():
+    import numpy as np
+    from pathlib import Path
+    from studio_sound.sim.pools import Entry, ManifestPool, instrument_group
+    es = ([Entry(Path(f"g{i}.wav"), 100.0, 16000, "rawstems", "Gtr/EG/x") for i in range(40)]
+          + [Entry(Path("k.wav"), 100.0, 16000, "rawstems", "Rhy/DK/KIT")]
+          + [Entry(Path("a.wav"), 50.0, 16000, "rawstems", "Gtr/AG/y")])
+    assert [instrument_group(e) for e in es[-2:]] == ["drums", "guitar_acoustic"]
+    plain = ManifestPool("source", es, 16000)
+    bal = ManifestPool("source", es, 16000, {"by": "instrument", "weights": {"guitar_electric": 1, "drums": 1}})
+    assert bal.group_share["guitar_electric"] == pytest.approx(1 / 3, abs=1e-3)
+    assert bal.group_share["drums"] == pytest.approx(1 / 3, abs=1e-3)
+    assert plain.p[:40].sum() > 0.9        # by hours the electric guitars dominate
+    zero = ManifestPool("source", es, 16000, {"by": "instrument", "weights": {"drums": 0}})
+    assert zero.group_share["drums"] == 0
+
+
+def test_short_noise_event_is_not_looped():
+    import numpy as np
+    from studio_sound.sim.simulator import DamageSimulator
+    cfg = load_config(ROOT / "configs/experiments/sim_review.yaml", ["audio.segment_seconds=10.0"])
+    sim = DamageSimulator(cfg, build_pools(cfg, None, "val", synthetic=True), seed=0)
+    class Tap:                         # a 0.3 s click
+        def item(self, rng, seconds=None):
+            z = np.zeros(int(0.3 * 44100), np.float32); z[:2000] = 1.0
+            return z, {"file": "tap.wav"}
+    sim.pools["noise"] = Tap()
+    st = type("S", (), {})()
+    st.n, st.sr, st.params = 10 * 44100, 44100, {}
+    st.x = (0.1 * np.sin(2 * np.pi * 220 * np.arange(st.n) / 44100)).astype(np.float32)
+    clean = st.x.copy()
+    sim.noise(np.random.default_rng(1), st)
+    added = st.x - clean
+    on = np.abs(added) > 1e-6
+    assert 0 < on.mean() < 0.15            # a few short events, silence in between (a loop would fill >15%)

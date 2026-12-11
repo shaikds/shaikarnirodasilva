@@ -6,4 +6,13 @@ defaults: [sim_review.yaml]
 name: sim_review_partial
 sim:
   pools:
-    noise: {datasets: [demand, fsd50k]}   # WHAM! left out: ~43% of its files contain music (AST tagger check)
+    noise:
+      datasets: [demand, fsd50k]          # WHAM! left out: ~43% of its files contain music (AST tagger check)
+      balance: {by: dataset, weights: {demand: 1.0, fsd50k: 1.0}}   # FSD50K is short events; keep ambience at half
+    source:
+      datasets: [rawstems]
+      # near-equal share of every instrument family (by hours, electric guitar would be 40%)
+      balance:
+        by: instrument
+        weights: {drums: 1.0, guitar_acoustic: 1.0, guitar_electric: 1.0, bass: 1.0, keys: 1.0, synth: 1.0, orch: 1.0,
+                  percussion: 0.3, misc: 0.2}

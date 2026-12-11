@@ -133,13 +133,20 @@ class DamageSimulator:
         names = []
         for k in range(2 if rng.random() < c.get("second_noise_prob", 0.0) else 1):
             z, m = self.pools["noise"].item(rng, self.seconds)
-            if len(z) < st.n:
-                z = np.tile(z, int(np.ceil(st.n / max(1, len(z)))))
+            z = z / (dsp.rms(z) + 1e-12)
+            if len(z) < 0.5 * st.n:  # a short event (tap, door, laugh): a few occurrences with gaps, not a loop
+                ev = np.zeros(st.n, np.float32)
+                for _ in range(int(rng.integers(1, 4))):
+                    s = int(rng.integers(0, st.n - len(z) + 1))
+                    ev[s: s + len(z)] = z
+                z = ev
+            elif len(z) < st.n:
+                z = np.tile(z, int(np.ceil(st.n / len(z))))
             z = z[: st.n]
-            total += z / (dsp.rms(z) + 1e-12) * (1.0 if k == 0 else _u(rng, [0.1, 0.7]))
+            total += z * (1.0 if k == 0 else _u(rng, [0.1, 0.7]))
             names.append(m.get("file"))
         snr = _u(rng, c["snr_db"])
-        st.x = st.x + total * (sig / dsp.db_to_lin(snr) / dsp.rms(total))
+        st.x = st.x + total * (sig / dsp.db_to_lin(snr) / (dsp.active_rms(total, st.sr) + 1e-12))
         st.params.update(noise_files="|".join(map(str, names)), noise_snr_db=round(snr, 2))
 
     # ------------------------------------------------------------ 4. mic
