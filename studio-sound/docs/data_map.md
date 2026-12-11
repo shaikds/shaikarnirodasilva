@@ -10,7 +10,7 @@ Every dataset the project uses or may use: size, how to get it, whether it is he
 
 | Dataset | Size | Auto / manual | Here? | What is in it | Where it is used | Phase 2 needs it? |
 | --- | --- | --- | --- | --- | --- | --- |
-| RawStems | 187.5 GB (6 zips of ~31 GB) | Auto (Hugging Face). Over 50 GB: needs `--allow-large` and the owner's OK | **Partial**, 161 GB on disk: zips 1-4 unpacked, zip 5 partial, zip 6 missing | 578 songs, 354 h of multitrack stems: drums (one file per mic), bass, guitars, keys, synths, orchestra, vocals. Rights stay with the artists | **Main training targets** (phase 2). Vocal stems dropped; distorted guitar and drum mics are being re-decided (questions.md row 22) | **Required** |
+| RawStems | 187.5 GB (6 zips of ~31 GB) | Auto (Hugging Face). Over 50 GB: needs `--allow-large` and the owner's OK | **Partial**, 161 GB on disk: zips 1-4 unpacked, zip 5 partial, zip 6 missing. **Download on hold**: starts only after the owner approves again | 578 songs, 354 h of multitrack stems: drums (one file per mic), bass, guitars, keys, synths, orchestra, vocals. Rights stay with the artists | **Main training targets** (phase 2). Vocal stems dropped; distorted guitar and drum mics are being re-decided (questions.md row 22) | **Required** |
 | GuitarSet | 1 GB | Auto (Zenodo) | Yes, 0.9 GB | ~3 h of solo acoustic guitar, 6 players | Extra clean acoustic-guitar targets; used for the long listening examples | Optional, cheap, recommended |
 | Medley-solos-DB | 2 GB (11 GB unpacked) | Auto (Zenodo) | Yes, 11 GB | 21,572 clips of 2.97 s, 8 instruments (includes distorted electric guitar, no drums or bass) | Phase 1 reproduction run only (16 kHz) | Not needed |
 | MoisesDB | 83 GB (unverified; other sources say 149 GB) | **Manual**: request access through music.ai/research | No | Song stems, some with effects | Extra targets | Optional, **skip** (big, access form, effects in stems) |
@@ -24,7 +24,7 @@ Every dataset the project uses or may use: size, how to get it, whether it is he
 | DEMAND | 6 GB | Auto (Zenodo) | Yes, 9.7 GB | 16 environments (street, cafe, kitchen, bus...), no music | Phase 1 reproduction (the DSME protocol) and phase 2 training | **Required** (small, clean of music, but few environments) |
 | FSD50K | 31 GB | Auto (Zenodo) | Yes, 32 GB | ~51,000 Freesound clips, 200 classes. Music, instrument and singing classes removed by `labels.py` | Phase 2 training | **Required** |
 | DNS5 noise (fullband) | 39 GB | Auto (Azure URL, 9 archives). Was 0.35 MB/s, now parallel at ~15 MB/s | **Downloading** (job 25428795, ~1 GB per minute), then manifest and archive cleanup run automatically | AudioSet and Freesound noise clips. AudioSet-derived files can contain music: filtered by file name and checked with the AST tagger | Phase 2 training. Replaces WHAM! | **Required** |
-| WHAM! noise | 17.6 GB | Auto (URL) | Yes, 28 GB | Urban ambience (cafes, bars, parks), speech removed. **43% of files contain music** (AST tagger, score >= 0.3) | Proposed: **remove from training**, keep for the "unseen noise" evaluation only | Not for training |
+| WHAM! noise | 17.6 GB | Auto (URL) | Yes, 28 GB | Urban ambience (cafes, bars, parks), speech removed. **43% of files contain music** (AST tagger, score >= 0.3) | **Removed from training** (owner approved). Test split kept for the "unseen noise" evaluation. Deleting the train/val files (25 GB) is up to the owner: `python3 ~/studio_jobs/delete_wham_train_val.py --yes` | Not for training |
 
 ## Room and microphone responses (how a room and a phone mic colour the sound)
 
@@ -48,16 +48,28 @@ Every dataset the project uses or may use: size, how to get it, whether it is he
 
 | Dataset | Size | Auto / manual | Here? | What is in it | Phase 2 needs it? |
 | --- | --- | --- | --- | --- | --- |
-| RawStems `msr_test_set` | 30 GB | Auto (same Hugging Face repo; fetched separately) | Yes, 30 GB | Real-world test set that ships with RawStems | Useful as the first real test set; not yet used |
-| Solos | not found | **Manual**: needs a script that fetches the YouTube videos | No | 755 recordings, 13 instruments | **Recommended** for the phase 2 gate |
-| MSR Challenge blind set | not found | **Manual**: sign-up at msrchallenge.com | No | 500 clips, 48 kHz, no ground truth | Optional |
+| RawStems `msr_test_set` | 30 GB | Auto (same Hugging Face repo; fetched separately) | Yes, 30 GB | **18,000 paired clips: 9 categories x 1,000 (mixture = damaged input, target = clean)**: Bass, Gtr, Gtr_AG (acoustic), Gtr_EG (electric), Kbs, Orch, Rhy (drums), Synth, Voc. Whether the damage is real or simulated is not verified | Paired test set that matches our scope (drums, guitars, bass). Not used yet | **Recommended** as the first test set |
+| Solos | not downloaded | Manual (YouTube IDs on GitHub + yt-dlp) | No | 754 recordings, orchestral instruments only (no guitar, drums or bass) | Dropped by the owner (2026-12-11): not needed | No |
+| MSR Challenge blind set (msrchallenge.com) | not found | **Manual**: sign-up | No | 500 clips, 48 kHz, no ground truth. **Not the same as MRSAudio** (Hugging Face `MRSAudio/MRSAudio`): that is a different dataset, 500 h of spatial (binaural / ambisonic) recordings of speech, singing, daily sounds and 23 instruments (MRSMusic, 69 h), CC BY-SA 4.0, built for spatial audio research. Not needed here: its recordings already contain the room and are stereo | Optional |
 | CCF-AATC 2026 Track 1 | not found | **Manual**: registration on ccf-aatc.org.cn | No | Music after amplified playback, 16 kHz, timing offsets | Optional |
 | Our own phone recordings (`~/real_test/`) | tiny | Made by the owner | Yes (6 clips) | Real phone-like clips of guitar, bass, drums | **Required**: the model must be judged on these |
 
+## Phase 2 readiness (what is mandatory and where it stands)
+
+| Mandatory item | Status |
+| --- | --- |
+| DEMAND, FSD50K | On disk |
+| DNS5 noise | Downloading (33 of 39 GB), then manifest and archive cleanup run automatically |
+| MIT IR, DNS5 RIR, simulated rooms, MicIRP | On disk |
+| BS-RoFormer-SW weights | On disk |
+| Audiobox Aesthetics, fadtk | Installed in the `studio-eval` conda env |
+| Real recordings for testing | 6 clips of the owner's, plus `msr_test_set` (18,000 paired clips) on disk |
+| **RawStems** | **Partial (161 GB). Waiting for the owner's approval before the rest is downloaded** |
+
 ## What is left to fetch
 
-1. **DNS5 noise**: running, about 30 more minutes.
-2. **RawStems remainder** (~30 GB plus unpacking): after the final report; needs the owner's OK and `--allow-large`.
-3. **Optional**: Spheres (25 GB), URMP (12.5 GB, by hand), Solos (by script). MoisesDB: skip.
+1. **DNS5 noise**: running, minutes left.
+2. **RawStems remainder** (~30 GB plus unpacking, needs `--allow-large`): **on hold until the owner approves again.**
+3. **Optional** (not needed for phase 2): Spheres (25 GB, automatic), URMP (12.5 GB, by hand). Skip: MoisesDB, Solos.
 
-Disk: `~/studio_data` holds about 300 GB now. After DNS5 and the rest of RawStems it will be about 350 GB. The home quota is enforced and its size is unknown: delete only with the owner's approval. WHAM! (28 GB) is the first candidate if we drop it from training.
+Disk: `~/studio_data` holds about 330 GB now. After DNS5's archives are deleted it drops by ~31 GB. The home quota is enforced and its size is unknown: delete only with the owner's approval.
